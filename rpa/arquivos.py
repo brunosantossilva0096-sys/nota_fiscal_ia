@@ -17,7 +17,7 @@ def conferir(xml, pdf, nota, acesso=None):
         raise ValueError("O download DANFSe não contém um PDF.")
     if xml.stat().st_size > 16_000_000:
         raise ValueError("XML excede o tamanho esperado.")
-    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+    cmd = ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
            str(Path(__file__).with_name("conferir_assinatura.ps1")), "-Arquivo", str(xml)]
     ver = subprocess.run(cmd, capture_output=True, timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if ver.returncode:

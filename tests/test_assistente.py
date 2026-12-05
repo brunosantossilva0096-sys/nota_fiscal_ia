@@ -33,7 +33,7 @@ class AssistenteTests(unittest.TestCase):
     def download(self, folder):
         xml = folder / "nota.xml"
         xml.write_text(XML, "utf-8")
-        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-File",
+        subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
                         str(Path(__file__).with_name("assinar_fixture.ps1")), str(xml)],
                        capture_output=True, check=True, timeout=30)
         (folder / "nota.pdf").write_bytes(b"%PDF-1.4\nfixture")
