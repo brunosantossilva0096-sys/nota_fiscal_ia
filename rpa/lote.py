@@ -1,0 +1,118 @@
+"""Emissão serial com reservas duráveis. Sucesso fiscal e arquivo salvo são estados distintos."""
+import hashlib
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+from .arquivos import arquivar
+from .nacional import Nacional, oficial
+from .planilha import Planilha
+
+
+@contextmanager
+def trava(path):
+    # Um segundo processo não pode dirigir a mesma aba durante um lote.
+    import msvcrt
+    with open(path, "a+b") as file:
+        file.seek(0)
+        try:
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as exc:
+            raise ValueError("Outra execução já está usando o navegador.") from exc
+        try:
+            yield
+        finally:
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def processar(planilha, portal, destino, estado, log, check):
+    destino, estado = Path(destino), Path(estado)
+    destino.mkdir(parents=True, exist_ok=True)
+    estado.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(estado / "notas.sqlite3")
+    try:
+        db.execute("CREATE TABLE IF NOT EXISTS notas (chave TEXT PRIMARY KEY, dados TEXT, fase TEXT)")
+        db.execute("CREATE TABLE IF NOT EXISTS recibos (chave TEXT PRIMARY KEY, acesso TEXT NOT NULL)")
+        def salvar(n, dados, fase):
+            with db:
+                db.execute("INSERT INTO notas VALUES(?,?,?) ON CONFLICT(chave) DO UPDATE SET fase=excluded.fase",
+                           (n.chave, dados, fase))
+        for n in planilha.notas:
+            check()
+            if n.status == "Emitida":
+                log(f"Linha {n.linha} já registrada na planilha.")
+                continue
+            planilha.inalterada()
+            dados = asdict(n)
+            for field in ("linha", "status"):
+                dados.pop(field)
+            digest = hashlib.sha256(json.dumps(dados, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            row = db.execute("SELECT dados,fase FROM notas WHERE chave=?", (n.chave,)).fetchone()
+            if row and row[0] != digest:
+                raise ValueError(f"Linha {n.linha}: os dados desse ID mudaram. Confira o histórico antes de continuar.")
+            stage = destino / ".pendentes" / n.chave
+            stage.mkdir(parents=True, exist_ok=True)
+            fase = row[1] if row else "nova"
+            log(f"Linha {n.linha} · {n.nome} · R$ {n.valor}")
+            if fase == "enviando":
+                raise ValueError(f"Linha {n.linha}: envio anterior sem confirmação. Verifique as notas emitidas no portal. O robô não repetirá o clique.")
+            if fase == "nova":
+                portal.preencher(n)
+                check()
+                planilha.inalterada()
+                salvar(n, digest, "enviando")
+                portal.emitir()
+                salvar(n, digest, "emitida")
+                acesso = portal.chave_recibo()
+                with db:
+                    db.execute("INSERT INTO recibos VALUES(?,?)", (n.chave, acesso))
+                try:
+                    portal.p.screenshot(path=str(stage / "comprovante.png"), timeout=10000)
+                except Exception:
+                    log("O print falhou. Prosseguindo com os documentos oficiais.")
+                portal.baixar(stage)
+            recibo = db.execute("SELECT acesso FROM recibos WHERE chave=?", (n.chave,)).fetchone()
+            if fase == "emitida" and recibo and not all((stage / f).is_file() for f in ("nota.xml", "nota.pdf")):
+                log("Retomando somente os downloads da nota já emitida.")
+                if portal.chave_recibo() == recibo[0]:
+                    portal.baixar(stage)
+            if not all((stage / name).is_file() for name in ("nota.pdf", "nota.xml")):
+                raise ValueError(f"Linha {n.linha}: nota já emitida. Complete nota.xml e nota.pdf a partir da mesma nota em {stage}, depois reabra a planilha. Não haverá reemissão.")
+            numero, dia, xml, pdf = arquivar(stage / "nota.xml", stage / "nota.pdf", n, destino,
+                                            recibo[0] if recibo else None)
+            salvar(n, digest, "arquivada")
+            planilha.registrar(n, numero, dia, xml, pdf)
+            salvar(n, digest, "registrada")
+            log(f"NF {numero} registrada na linha {n.linha} · {xml.parent}")
+    finally:
+        db.close()
+
+
+def executar(arquivo, perfil, destino, estado, log, check):
+    planilha = Planilha(arquivo)
+    pendentes = [n for n in planilha.notas if n.status != "Emitida"]
+    if not pendentes:
+        log("Todas as notas já constam como emitidas.")
+        return
+    estado.mkdir(parents=True, exist_ok=True)
+    with trava(estado / "sessao.lock"), sync_playwright() as pw:
+        try:
+            browser = pw.chromium.connect_over_cdp("http://127.0.0.1:9222", timeout=6000)
+        except Exception as exc:
+            raise ValueError("Sessão indisponível. Use preparar_sessao.bat e entre no portal nesse navegador.") from exc
+        tabs = [p for c in browser.contexts for p in c.pages
+                if oficial(p.url) and "/emissornacional" in p.url.lower()]
+        if len(tabs) != 1:
+            raise ValueError("Deixe uma única aba do Emissor Nacional no navegador preparado.")
+        portal = Nacional(tabs[0], log, perfil, check)
+        try:
+            processar(planilha, portal, destino, estado, log, check)
+        finally:
+            portal.fechar()
+        # Sair do cliente desconecta Playwright. A janela autenticada continua aberta.

@@ -1,0 +1,273 @@
+{
+  "$defs": {
+    "FieldMap": {
+      "additionalProperties": false,
+      "properties": {
+        "cnpj_cliente": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Cnpj Cliente",
+          "type": "array"
+        },
+        "nome_cliente": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Nome Cliente",
+          "type": "array"
+        },
+        "email_cliente": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Email Cliente",
+          "type": "array"
+        },
+        "descricao_servico": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Descricao Servico",
+          "type": "array"
+        },
+        "valor_nota": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Valor Nota",
+          "type": "array"
+        },
+        "botao_emitir": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Botao Emitir",
+          "type": "array"
+        }
+      },
+      "title": "FieldMap",
+      "type": "object"
+    },
+    "Step": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "minimum": 1,
+          "title": "Id",
+          "type": "integer"
+        },
+        "action": {
+          "enum": [
+            "click",
+            "fill",
+            "select",
+            "wait",
+            "check",
+            "assert_value",
+            "manual"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "timestamp": {
+          "default": "",
+          "title": "Timestamp",
+          "type": "string"
+        },
+        "target": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Target"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "field": {
+          "anyOf": [
+            {
+              "enum": [
+                "cnpj_cliente",
+                "nome_cliente",
+                "email_cliente",
+                "descricao_servico",
+                "valor_nota"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field"
+        },
+        "literal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Literal"
+        },
+        "value_format": {
+          "default": "raw",
+          "enum": [
+            "raw",
+            "brl",
+            "decimal",
+            "cnpj_mask"
+          ],
+          "title": "Value Format",
+          "type": "string"
+        },
+        "irreversible": {
+          "default": false,
+          "title": "Irreversible",
+          "type": "boolean"
+        },
+        "wait_ms": {
+          "default": 500,
+          "maximum": 10000,
+          "minimum": 0,
+          "title": "Wait Ms",
+          "type": "integer"
+        },
+        "confidence": {
+          "default": 0.5,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Confidence",
+          "type": "number"
+        }
+      },
+      "required": [
+        "id",
+        "action",
+        "description"
+      ],
+      "title": "Step",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "default": "label",
+          "enum": [
+            "label",
+            "role",
+            "text",
+            "placeholder",
+            "css"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "value": {
+          "default": "",
+          "title": "Value",
+          "type": "string"
+        },
+        "role": {
+          "default": "",
+          "title": "Role",
+          "type": "string"
+        },
+        "iframe_css": {
+          "default": "",
+          "title": "Iframe Css",
+          "type": "string"
+        },
+        "visual_position": {
+          "default": "",
+          "title": "Visual Position",
+          "type": "string"
+        }
+      },
+      "title": "Target",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "Emissão de nota fiscal",
+      "title": "Title",
+      "type": "string"
+    },
+    "initial_url": {
+      "default": "",
+      "title": "Initial Url",
+      "type": "string"
+    },
+    "repeat_url": {
+      "default": "",
+      "title": "Repeat Url",
+      "type": "string"
+    },
+    "viewport_width": {
+      "default": 1440,
+      "maximum": 3840,
+      "minimum": 800,
+      "title": "Viewport Width",
+      "type": "integer"
+    },
+    "viewport_height": {
+      "default": 900,
+      "maximum": 2160,
+      "minimum": 600,
+      "title": "Viewport Height",
+      "type": "integer"
+    },
+    "steps": {
+      "items": {
+        "$ref": "#/$defs/Step"
+      },
+      "maxItems": 150,
+      "title": "Steps",
+      "type": "array"
+    },
+    "mapeamento_campos": {
+      "$ref": "#/$defs/FieldMap"
+    },
+    "success_target": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Target"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "uncertainties": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Uncertainties",
+      "type": "array"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    }
+  },
+  "title": "Flow",
+  "type": "object"
+}

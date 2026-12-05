@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><title>Portal de teste — sem validade fiscal</title>
+<style>
+body {font:16px system-ui;max-width:650px;margin:40px auto;background:#f5f8fa;color:#163045}
+form {background:white;border:1px solid #dae4e9;border-radius:16px;padding:28px}
+label {display:block;margin:14px 0} input,textarea,select {display:block;width:95%;padding:10px;margin-top:6px}
+button {background:#087f8c;color:white;border:0;border-radius:7px;padding:12px 20px;cursor:pointer}
+#success {background:#d9f8e7;padding:20px;border-radius:10px;margin-top:20px}
+</style>
+<h1>Portal de demonstração</h1><p>Ambiente local fictício. Nenhuma nota fiscal é emitida.</p>
+<form id="invoice">
+<label>CNPJ<input name="cnpj" required></label>
+<label>Razão social<input name="name" required></label>
+<label>Email<input name="email" type="email"></label>
+<label>Descrição do serviço<textarea name="description" required></textarea></label>
+<label>Valor<input name="amount" required></label>
+<label for="service">Tipo de serviço</label><select id="service" name="service"><option>Consultoria</option><option>Suporte</option></select>
+<label><input type="checkbox" name="reviewed" style="display:inline;width:auto" required>Dados conferidos</label>
+<button type="submit">Emitir nota de teste</button>
+</form>
+<div id="success" role="status" hidden>Nota de teste emitida com sucesso!</div>
+<script>
+document.querySelector('form').addEventListener('submit', async event => {
+  event.preventDefault();
+  const params = new URLSearchParams(location.search);
+  if (params.has('record')) {
+    await fetch('/emit', {method:'POST', body:JSON.stringify(Object.fromEntries(new FormData(event.target)))});
+  }
+  if (!params.has('no_success')) document.querySelector('#success').hidden = false;
+});
+if (new URLSearchParams(location.search).has('stale')) document.querySelector('#success').hidden = false;
+</script></html>

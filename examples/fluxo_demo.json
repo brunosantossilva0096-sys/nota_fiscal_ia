@@ -1,0 +1,19 @@
+{
+  "title": "Demonstração local — nenhuma nota fiscal real",
+  "initial_url": "http://127.0.0.1:8765/portal_demo.html",
+  "repeat_url": "http://127.0.0.1:8765/portal_demo.html",
+  "steps": [
+    {"id":1,"action":"fill","description":"Preenchendo CNPJ","target":{"kind":"label","value":"CNPJ"},"field":"cnpj_cliente","confidence":1},
+    {"id":2,"action":"fill","description":"Preenchendo razão social","target":{"kind":"label","value":"Razão social"},"field":"nome_cliente","confidence":1},
+    {"id":3,"action":"fill","description":"Preenchendo email","target":{"kind":"label","value":"Email"},"field":"email_cliente","confidence":1},
+    {"id":4,"action":"fill","description":"Preenchendo descrição","target":{"kind":"label","value":"Descrição do serviço"},"field":"descricao_servico","confidence":1},
+    {"id":5,"action":"fill","description":"Preenchendo valor","target":{"kind":"label","value":"Valor"},"field":"valor_nota","value_format":"brl","confidence":1},
+    {"id":6,"action":"select","description":"Selecionando serviço demonstrativo","target":{"kind":"label","value":"Tipo de serviço"},"literal":"Consultoria","confidence":1},
+    {"id":7,"action":"check","description":"Conferindo dados demonstrativos","target":{"kind":"label","value":"Dados conferidos"},"confidence":1},
+    {"id":8,"action":"click","description":"Clicando em Emitir nota de teste","target":{"kind":"role","role":"button","value":"Emitir nota de teste"},"irreversible":true,"confidence":1}
+  ],
+  "mapeamento_campos": {"cnpj_cliente":[1],"nome_cliente":[2],"email_cliente":[3],"descricao_servico":[4],"valor_nota":[5],"botao_emitir":[8]},
+  "success_target":{"kind":"text","value":"Nota de teste emitida com sucesso!"},
+  "uncertainties":[],
+  "notes":["Fluxo escrito para o portal de demonstração local. Não foi extraído do vídeo do usuário."]
+}
