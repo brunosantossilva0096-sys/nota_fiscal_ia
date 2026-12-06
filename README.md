@@ -31,6 +31,12 @@ Na aba **Emissão de Notas**, marque ou desmarque **Baixar arquivos da nota (XML
 - **Marcado (padrão):** baixa o XML e o PDF DANFSe, confere a assinatura XMLDSig via PowerShell, salva na pasta mensal e preenche `XML_NF` e `PDF_NF`.
 - **Desmarcado:** emite a nota, confirma o recibo e a chave de acesso de 50 dígitos, extrai o número da NF e atualiza `Status_NF`, `Numero_NF` e `Data_Emissao` na planilha sem fazer downloads.
 
+## Primeiro plano ou segundo plano
+
+O assistente envia comandos diretamente ao navegador via CDP, sem tomar o controle do seu mouse ou teclado. Na aba **Emissão de Notas**, escolha em **Execução do navegador**:
+- **1º Plano (visível na tela):** mantém o navegador restaurado e em destaque para acompanhar cada passo.
+- **2º Plano (minimizado / invisível):** minimiza o navegador automaticamente na emissão real (com flags anti-throttling para manter velocidade total) e oculta a janela na simulação offline. Se o navegador já estava aberto antes desta atualização, feche-o e reabra por **1. Abrir Navegador do Portal** para ativar as flags em segundo plano.
+
 ## Editar campos e aprender novos serviços (Imagens / Vídeo)
 
 - **Edição manual (aba Campos da Nota e Perfis):** permite criar múltiplos perfis nomeados e editar emitente, regime, município, código de tributação nacional, imunidade/exportação de ISSQN, NBS, retenção de ISSQN, PIS/COFINS, retenção PIS/COFINS/CSLL, modo de tributos, alíquota, prévia e **Campos Extras** por etapa (`Pessoas`, `Servico`, `Tributacao`).

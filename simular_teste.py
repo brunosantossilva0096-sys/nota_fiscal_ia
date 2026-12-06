@@ -389,13 +389,14 @@ def main():
     parser = argparse.ArgumentParser(description="Roda simulação 100% offline do Assistente de NFS-e.")
     parser.add_argument("--planilha", help="Opcional: caminho de uma planilha CSV/XLSX para copiar e simular.")
     parser.add_argument("--headless", action="store_true", help="Executa sem abrir janela visível do navegador.")
+    parser.add_argument("--segundo-plano", action="store_true", help="Executa a simulação em 2º plano (sem abrir janela).")
     parser.add_argument("--sem-download", action="store_true", help="Simula emissão sem baixar XML e PDF.")
     parser.add_argument("--slow-mo", type=int, default=350, help="Atraso em ms entre ações no modo visual.")
     args = parser.parse_args()
 
     sheet_path, out_dir = executar_simulacao(
         planilha_origem=Path(args.planilha) if args.planilha else None,
-        headless=args.headless,
+        headless=args.headless or args.segundo_plano,
         slow_mo=args.slow_mo,
         baixar_notas=not args.sem_download,
     )

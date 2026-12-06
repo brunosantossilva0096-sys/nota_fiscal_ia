@@ -123,7 +123,34 @@ def processar(planilha, portal, destino, estado, log, check, baixar_notas: bool 
         db.close()
 
 
-def executar(arquivo, perfil, destino, estado, log, check, baixar_notas: bool = True, callback_linha=None):
+def aplicar_modo_janela(page, segundo_plano: bool, log=lambda _m: None) -> None:
+    """Alterna a janela do navegador entre minimizada (2º plano) ou visível (1º plano) via CDP."""
+    cdp = None
+    try:
+        cdp = page.context.new_cdp_session(page)
+        wid = cdp.send("Browser.getWindowForTarget")["windowId"]
+        if segundo_plano:
+            cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "minimized"}})
+            log("Modo 2º plano ativo: navegador minimizado (seu mouse, teclado e tela ficam livres).")
+        else:
+            cdp.send("Browser.setWindowBounds", {"windowId": wid, "bounds": {"windowState": "normal"}})
+            page.bring_to_front()
+            log("Modo 1º plano ativo: navegador visível na tela para acompanhamento.")
+    except Exception:
+        if not segundo_plano:
+            try:
+                page.bring_to_front()
+            except Exception:
+                pass
+    finally:
+        if cdp is not None:
+            try:
+                cdp.detach()
+            except Exception:
+                pass
+
+
+def executar(arquivo, perfil, destino, estado, log, check, baixar_notas: bool = True, callback_linha=None, segundo_plano: bool = False):
     emitente_padrao = str(perfil.get("emitente_cnpj", "")).strip()
     planilha = Planilha(arquivo, emitente_padrao=emitente_padrao)
     pendentes = [n for n in planilha.notas if n.status != "Emitida"]
@@ -145,6 +172,7 @@ def executar(arquivo, perfil, destino, estado, log, check, baixar_notas: bool = 
                 if oficial(p.url) and "/emissornacional" in p.url.lower()]
         if len(tabs) != 1:
             raise ValueError("Deixe uma única aba do Emissor Nacional no navegador preparado.")
+        aplicar_modo_janela(tabs[0], segundo_plano=segundo_plano, log=log)
         portal = Nacional(tabs[0], log, perfil, check)
         try:
             processar(planilha, portal, destino, estado, log, check, baixar_notas=baixar_notas, callback_linha=callback_linha)

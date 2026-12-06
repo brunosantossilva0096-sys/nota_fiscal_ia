@@ -237,6 +237,39 @@ class AssistenteApp:
         ttk.Label(top_card, textvariable=self.var_info_download, style="CardMuted.TLabel").pack(anchor="w", padx=(22, 0))
         self._atualizar_texto_download()
 
+        plano_row = ttk.Frame(top_card, style="Header.TFrame")
+        plano_row.pack(fill="x", pady=(6, 2))
+        ttk.Label(plano_row, text="Execução do navegador:", style="Card.TLabel").pack(side="left", padx=(0, 8))
+        self.var_segundo_plano = tk.BooleanVar(value=bool(self.gerenciador.config.get("segundo_plano", False)))
+        self.rb_primeiro_plano = tk.Radiobutton(
+            plano_row,
+            text="1º Plano (visível na tela)",
+            variable=self.var_segundo_plano,
+            value=False,
+            command=self._ao_alterar_plano,
+            bg="#ffffff",
+            fg="#183742",
+            activebackground="#ffffff",
+            font=("Segoe UI Semibold", 9),
+        )
+        self.rb_primeiro_plano.pack(side="left", padx=(0, 12))
+        self.rb_segundo_plano = tk.Radiobutton(
+            plano_row,
+            text="2º Plano (minimizado / invisível — usar o PC livremente)",
+            variable=self.var_segundo_plano,
+            value=True,
+            command=self._ao_alterar_plano,
+            bg="#ffffff",
+            fg="#183742",
+            activebackground="#ffffff",
+            font=("Segoe UI Semibold", 9),
+        )
+        self.rb_segundo_plano.pack(side="left")
+
+        self.var_info_plano = tk.StringVar()
+        ttk.Label(top_card, textvariable=self.var_info_plano, style="CardMuted.TLabel").pack(anchor="w", padx=(22, 0))
+        self._atualizar_texto_plano()
+
         dest_row = ttk.Frame(top_card, style="Header.TFrame")
         dest_row.pack(fill="x", pady=(8, 0))
         ttk.Label(dest_row, text="Pasta de destino:", style="Card.TLabel").pack(side="left", padx=(0, 6))
@@ -589,6 +622,12 @@ class AssistenteApp:
         else:
             self.var_info_download.set("Modo somente emissão: emite a nota e grava número/data na planilha, sem baixar XML/PDF.")
 
+    def _atualizar_texto_plano(self) -> None:
+        if self.var_segundo_plano.get():
+            self.var_info_plano.set("2º plano: o navegador trabalha minimizado (ou oculto na simulação), sem ocupar a tela.")
+        else:
+            self.var_info_plano.set("1º plano: o navegador fica visível na tela para acompanhar o preenchimento ao vivo.")
+
     def _atualizar_badges_status(self) -> None:
         nome = self.gerenciador.perfil_ativo_nome()
         perfil = self.gerenciador.perfil_ativo()
@@ -633,6 +672,8 @@ class AssistenteApp:
         for b in (self.btn_emitir, self.btn_simular, self.btn_modelo, self.btn_pasta, self.btn_navegador):
             b.configure(state=estado)
         self.chk_baixar.configure(state=estado)
+        self.rb_primeiro_plano.configure(state=estado)
+        self.rb_segundo_plano.configure(state=estado)
         self.cb_perfil_ativo.configure(state="disabled" if em_execucao else "readonly")
         self.btn_parar.configure(state="normal" if em_execucao else "disabled")
 
@@ -658,6 +699,11 @@ class AssistenteApp:
         self.gerenciador.config["baixar_notas"] = bool(self.var_baixar.get())
         self.gerenciador.salvar_config()
         self._atualizar_texto_download()
+
+    def _ao_alterar_plano(self) -> None:
+        self.gerenciador.config["segundo_plano"] = bool(self.var_segundo_plano.get())
+        self.gerenciador.salvar_config()
+        self._atualizar_texto_plano()
 
     def _escolher_pasta(self) -> None:
         nova = filedialog.askdirectory(title="Escolha a pasta para salvar as notas")
@@ -783,6 +829,7 @@ class AssistenteApp:
 
     def _iniciar_worker_lote(self, modo: str, arquivo: str | None, perfil: dict, baixar_notas: bool) -> None:
         root_dir = Path(self.var_destino.get()).resolve()
+        segundo_plano = bool(self.var_segundo_plano.get())
         self.cancel.clear()
         self._travar_execucao(True)
         self.var_status_emissao.set("Executando simulação offline…" if modo == "simulacao" else f"Processando {Path(arquivo).name}…")
@@ -800,8 +847,8 @@ class AssistenteApp:
                     sheet_out, dest_out = executar_simulacao(
                         planilha_origem=Path(arquivo) if arquivo else None,
                         perfil=perfil,
-                        headless=False,
-                        slow_mo=280,
+                        headless=segundo_plano,
+                        slow_mo=0 if segundo_plano else 280,
                         baixar_notas=baixar_notas,
                         log=lambda msg: self.events.put(("log", msg)),
                         check=check,
@@ -818,6 +865,7 @@ class AssistenteApp:
                         check,
                         baixar_notas=baixar_notas,
                         callback_linha=cb_linha,
+                        segundo_plano=segundo_plano,
                     )
                     self.events.put(("fim", "Lote concluído."))
             except Exception as exc:

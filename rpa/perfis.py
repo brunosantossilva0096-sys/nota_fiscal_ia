@@ -201,6 +201,7 @@ class GerenciadorEstado:
             self.config["perfil_ativo"] = next(iter(self.perfis))
         self.config.setdefault("destino", str(self.app_dir / "notas_emitidas"))
         self.config.setdefault("baixar_notas", True)
+        self.config.setdefault("segundo_plano", False)
         self.config.setdefault("aprovacoes", {})
         self.config.setdefault("lembrar_chave", False)
         self.config.setdefault("gemini_api_key", "")
@@ -355,6 +356,9 @@ def abrir_navegador_sessao(estado_dir: Path) -> Path:
             str(exe),
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=9222",
+            "--disable-background-timer-throttling",
+            "--disable-backgrounding-occluded-windows",
+            "--disable-renderer-backgrounding",
             f"--user-data-dir={user_data}",
             "https://www.nfse.gov.br/EmissorNacional",
         ],

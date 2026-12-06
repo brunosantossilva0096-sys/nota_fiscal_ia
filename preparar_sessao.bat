@@ -9,4 +9,4 @@ if not exist "%BROWSER_EXE%" (
   pause
   exit /b 1
 )
-start "" "%BROWSER_EXE%" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --user-data-dir="%LOCALAPPDATA%\AssistenteNFSe\Navegador" "https://www.nfse.gov.br/EmissorNacional"
+start "" "%BROWSER_EXE%" --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --user-data-dir="%LOCALAPPDATA%\AssistenteNFSe\Navegador" "https://www.nfse.gov.br/EmissorNacional"

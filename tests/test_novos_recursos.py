@@ -24,7 +24,7 @@ from rpa.aprendizado_perfil import (
     listar_modelos_gemini,
     mesclar_perfil,
 )
-from rpa.lote import extrair_numero_chave, processar
+from rpa.lote import aplicar_modo_janela, extrair_numero_chave, processar
 from rpa.nacional import Nacional
 from rpa.perfis import (
     CNPJ_PADRAO,
@@ -345,6 +345,46 @@ class NovosRecursosTests(unittest.TestCase):
             atualizados = app.gerenciador.registrar_modelos(["gemini-custom-qualquer-versao"], selecionado="gemini-custom-qualquer-versao")
             self.assertIn("gemini-custom-qualquer-versao", atualizados)
             self.assertEqual(app.gerenciador.config["gemini_model"], "gemini-custom-qualquer-versao")
+        finally:
+            root.destroy()
+
+    def test_modo_primeiro_e_segundo_plano(self):
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(
+                headless=False,
+                args=[
+                    "--disable-background-timer-throttling",
+                    "--disable-backgrounding-occluded-windows",
+                    "--disable-renderer-backgrounding",
+                ],
+            )
+            try:
+                page = browser.new_page()
+                page.set_content("<button>OK</button>")
+                cdp = page.context.new_cdp_session(page)
+                try:
+                    aplicar_modo_janela(page, segundo_plano=True)
+                    bounds_min = cdp.send("Browser.getWindowForTarget")
+                    estado_min = cdp.send("Browser.getWindowBounds", {"windowId": bounds_min["windowId"]})["bounds"]["windowState"]
+                    self.assertEqual(estado_min, "minimized")
+
+                    aplicar_modo_janela(page, segundo_plano=False)
+                    estado_norm = cdp.send("Browser.getWindowBounds", {"windowId": bounds_min["windowId"]})["bounds"]["windowState"]
+                    self.assertEqual(estado_norm, "normal")
+                finally:
+                    cdp.detach()
+            finally:
+                browser.close()
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = AssistenteApp(root, estado_dir=self.root / "ui_plano", monitorar_cdp=False)
+            self.assertFalse(app.var_segundo_plano.get())
+            app.var_segundo_plano.set(True)
+            app._ao_alterar_plano()
+            salvo = json.loads((self.root / "ui_plano" / "config.json").read_text("utf-8"))
+            self.assertTrue(salvo["segundo_plano"])
         finally:
             root.destroy()
 
