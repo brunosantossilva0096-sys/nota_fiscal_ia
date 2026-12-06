@@ -54,8 +54,13 @@ class Nota:
 
 
 class Planilha:
-    def __init__(self, path):
+    def __init__(self, path, emitente_padrao: str = ""):
         self.path = Path(path).resolve()
+        padrao_limpo = ""
+        if str(emitente_padrao).strip():
+            padrao_limpo = documento(emitente_padrao)
+            if len(padrao_limpo) != 14:
+                raise ValueError("CNPJ padrão do emitente precisa ter 14 caracteres.")
         raw = self.path.read_bytes()
         self.digest = hashlib.sha256(raw).digest()
         self.book = None
@@ -79,7 +84,9 @@ class Planilha:
         self.cols = [str(v or "").strip() for v in rows[0]]
         if len(set(self.cols)) != len(self.cols):
             raise ValueError("Há títulos de colunas repetidos.")
-        required = {"Razao_Social", "Descricao", "Valor", "Competencia", "ID_Nota", "Emitente_CNPJ"}
+        required = {"Razao_Social", "Descricao", "Valor", "Competencia", "ID_Nota"}
+        if not padrao_limpo:
+            required.add("Emitente_CNPJ")
         if required - set(self.cols):
             raise ValueError("Colunas ausentes: " + ", ".join(sorted(required - set(self.cols))))
         documentos = set(self.cols) & {"CPF_CNPJ", "CNPJ", "CPF"}
@@ -95,9 +102,15 @@ class Planilha:
                 d = {k: v if v is not None else "" for k, v in zip(self.cols, row)}
                 if any(not str(d.get(k, "")).strip() for k in required):
                     raise ValueError("Falta um valor obrigatório.")
-                if any(isinstance(v, str) and v.startswith("=") for k, v in d.items() if k in required | documentos):
+                if any(isinstance(v, str) and v.startswith("=") for k, v in d.items() if k in required | documentos | {"Emitente_CNPJ"}):
                     raise ValueError("Use valores calculados, sem fórmulas nos dados de emissão.")
-                prestador = documento(d["Emitente_CNPJ"])
+                emitente_celula = str(d.get("Emitente_CNPJ", "")).strip()
+                if emitente_celula:
+                    prestador = documento(emitente_celula)
+                elif padrao_limpo:
+                    prestador = padrao_limpo
+                else:
+                    raise ValueError("Falta um valor obrigatório.")
                 if len(prestador) != 14:
                     raise ValueError("Emitente_CNPJ precisa ter 14 caracteres.")
                 nota = Nota(linha, str(d["ID_Nota"]).strip(), prestador,

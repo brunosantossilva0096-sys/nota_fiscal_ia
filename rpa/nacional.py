@@ -127,6 +127,27 @@ class Nacional:
         link = self.p.locator("a.btn:visible").filter(has_text=rotulo(texto))
         return unico(link if link.count() else self.p.get_by_role("link", name=rotulo(texto)), texto)
 
+    def aplicar_extras(self, etapa):
+        for item in self.perfil.get("campos_extras") or []:
+            if item.get("etapa") != etapa:
+                continue
+            rot = item.get("rotulo", "").strip()
+            acao = item.get("acao", "fill").strip()
+            val = str(item.get("valor", ""))
+            busca = str(item.get("busca", "")).strip() or None
+            if acao == "fill":
+                self.el(rot).fill(val)
+            elif acao == "select":
+                self.escolher(rot, val, busca)
+            elif acao == "radio":
+                self.opcao(rot, val)
+            elif acao == "check":
+                campo = self.el(rot)
+                if val.strip().lower() in {"", "1", "sim", "true", "marcar", "checked"}:
+                    campo.check()
+                else:
+                    campo.uncheck()
+
     def preencher(self, n):
         self.p.goto(self.inicio, wait_until="domcontentloaded", timeout=30000)
         self.tela("Pessoas")
@@ -154,25 +175,32 @@ class Nacional:
         expect(self.el("Nome/Razão Social", tom)).to_have_value(rotulo(n.nome))
         if n.email:
             self.el("E-mail", tom).fill(n.email)
+        self.aplicar_extras("Pessoas")
         self.botao("Avançar").click()
         self.tela("Servico")
         self.escolher("Município", self.perfil["municipio"], self.perfil["municipio"].split("/")[0])
         self.escolher("Código de Tributação Nacional", self.perfil["tributacao"], self.perfil["tributacao"].split(" ")[0].replace(".", ""))
-        self.opcao("O serviço/fornecimento prestado é um caso de: imunidade, exportação de serviço ou não incidência do ISSQN?", "Não")
+        imunidade = self.perfil.get("imunidade_issqn", "Não")
+        self.opcao("O serviço/fornecimento prestado é um caso de: imunidade, exportação de serviço ou não incidência do ISSQN?", imunidade)
         self.escolher("Item da NBS correspondente ao serviço/fornecimento prestado", self.perfil["nbs"], self.perfil["nbs"].split(" ")[0])
         self.el("Descrição do Serviço/Fornecimento").fill(n.descricao)
+        self.aplicar_extras("Servico")
         self.botao("Avançar").click()
         self.tela("Tributacao")
         self.el("Valor da operação/serviço prestado").fill(n.valor.replace(".", ","))
-        self.opcao("Há retenção do ISSQN pelo Tomador ou pelo Intermediário?", "Não")
+        retencao_issqn = self.perfil.get("retencao_issqn", "Não")
+        self.opcao("Há retenção do ISSQN pelo Tomador ou pelo Intermediário?", retencao_issqn)
         self.escolher("Situação Tributária do PIS/COFINS", self.perfil["pis"])
         self.escolher("Tipo de retenção do PIS/COFINS/CSLL", self.perfil["retencao"])
-        radio = unico(self.p.get_by_role("radio", name=rotulo("Informar alíquota do Simples Nacional")), "Alíquota")
+        modo_tributos = self.perfil.get("modo_tributos", "Informar alíquota do Simples Nacional")
+        radio = unico(self.p.get_by_role("radio", name=rotulo(modo_tributos)), "Valor aproximado dos tributos")
         radio.check()
-        aliquota = self.el("Alíquota no Simples Nacional")
-        if aliquota.is_editable():
-            aliquota.fill(self.perfil["aliquota"])
-        expect(aliquota).to_have_value(self.perfil["aliquota"])
+        if modo_tributos == "Informar alíquota do Simples Nacional":
+            aliquota = self.el("Alíquota no Simples Nacional")
+            if aliquota.is_editable():
+                aliquota.fill(self.perfil["aliquota"])
+            expect(aliquota).to_have_value(self.perfil["aliquota"])
+        self.aplicar_extras("Tributacao")
         self.botao("Avançar").click()
         self.tela("EmitirNFSe")
         self.revisar(n)
@@ -203,11 +231,11 @@ class Nacional:
         par(self.p, "Descrição do Serviço/Fornecimento", n.descricao)
         par(self.p, "Local de Fornecimento/Prestação do Serviço", self.perfil["municipio"])
         par(self.p, "Item da NBS correspondente ao serviço/fornecimento prestado", self.perfil["nbs"])
-        par(self.p, "Tributação do ISSQN sobre o serviço prestado", "Operação Tributável")
-        par(self.p, "Regime Especial de Tributação", "Nenhum")
+        par(self.p, "Tributação do ISSQN sobre o serviço prestado", self.perfil.get("tributacao_issqn_previa", "Operação Tributável"))
+        par(self.p, "Regime Especial de Tributação", self.perfil.get("regime_especial_previa", "Nenhum"))
         amount = format(Decimal(n.valor), ",.2f").translate(str.maketrans(",.", ".,"))
         par(self.p, "Valor da operação/serviço prestado", "R$ " + amount)
-        par(self.p, "Há retenção do ISSQN pelo Tomador ou pelo Intermediário?", "Não")
+        par(self.p, "Há retenção do ISSQN pelo Tomador ou pelo Intermediário?", self.perfil.get("retencao_issqn", "Não"))
 
     def emitir(self):
         self.botao("Emitir NFS-e").click()

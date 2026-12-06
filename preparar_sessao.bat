@@ -1,6 +1,7 @@
 @echo off
 setlocal
 set "BROWSER_EXE=%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"
+if not exist "%BROWSER_EXE%" set "BROWSER_EXE=%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"
 if not exist "%BROWSER_EXE%" set "BROWSER_EXE=%ProgramFiles%\Google\Chrome\Application\chrome.exe"
 if not exist "%BROWSER_EXE%" set "BROWSER_EXE=%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe"
 if not exist "%BROWSER_EXE%" (

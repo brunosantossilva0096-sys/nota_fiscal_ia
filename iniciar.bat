@@ -1,9 +1,13 @@
 @echo off
 cd /d "%~dp0"
-if not exist ".venv\Scripts\python.exe" (
-  echo Primeiro execute instalar.bat.
-  pause
-  exit /b 1
+if exist ".venv\Scripts\pythonw.exe" (
+  start "" ".venv\Scripts\pythonw.exe" "%~dp0assistente.py"
+  exit /b 0
 )
-".venv\Scripts\python.exe" assistente.py
+if exist ".venv\Scripts\python.exe" (
+  start "" ".venv\Scripts\python.exe" "%~dp0assistente.py"
+  exit /b 0
+)
+echo Ambiente nao encontrado. Execute instalar.bat primeiro.
 pause
+exit /b 1
