@@ -375,6 +375,7 @@ def gerar_modelo_xlsx(destino: Path, emitente_cnpj: str = CNPJ_PADRAO) -> Path:
     wb = Workbook()
     ws = wb.active
     ws.title = "Notas"
+    ws.freeze_panes = "A2"
 
     colunas = ["ID_Nota", "Emitente_CNPJ", "CPF_CNPJ", "Razao_Social", "Email", "Descricao", "Valor", "Competencia"]
     larguras = [16, 18, 18, 34, 28, 42, 14, 15]

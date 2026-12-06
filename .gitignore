@@ -5,4 +5,5 @@ __pycache__/
 .streamlit/secrets.toml
 notas_emitidas/
 simulacao_teste/
+planilha_notas.xlsx
 ~$*
