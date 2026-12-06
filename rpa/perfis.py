@@ -17,6 +17,15 @@ from .planilha import documento
 CNPJ_PADRAO = "30890541000101"
 PERFIL_PADRAO_NOME = "Diagnóstico por Imagem (Padrão)"
 
+MODELOS_PADRAO_GEMINI = (
+    "gemini-3.1-pro-preview",
+    "gemini-3-flash-preview",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+)
+
 OPCOES_REGIME = (
     "Regime de apuração dos tributos federais e municipal pelo Simples Nacional",
     "Regime de apuração dos tributos federais pelo Simples Nacional e o ISSQN conforme respectiva legislação municipal do tributo",
@@ -195,7 +204,21 @@ class GerenciadorEstado:
         self.config.setdefault("aprovacoes", {})
         self.config.setdefault("lembrar_chave", False)
         self.config.setdefault("gemini_api_key", "")
-        self.config.setdefault("gemini_model", "gemini-2.5-flash")
+        self.config.setdefault("gemini_model", MODELOS_PADRAO_GEMINI[1])
+        salvos_modelos = [str(m).strip() for m in (self.config.get("modelos_disponiveis") or []) if str(m).strip()]
+        combinados = list(dict.fromkeys([*salvos_modelos, *MODELOS_PADRAO_GEMINI, str(self.config["gemini_model"]).strip()]))
+        self.config["modelos_disponiveis"] = [m for m in combinados if m]
+
+    def registrar_modelos(self, modelos: list[str], selecionado: str | None = None) -> list[str]:
+        """Mescla novos modelos descobertos ou digitados sem duplicatas e salva em config.json."""
+        atuais = [str(m).strip() for m in (self.config.get("modelos_disponiveis") or []) if str(m).strip()]
+        novos = [str(m).strip() for m in modelos if str(m).strip()]
+        combinados = list(dict.fromkeys([*novos, *atuais, *MODELOS_PADRAO_GEMINI]))
+        self.config["modelos_disponiveis"] = combinados
+        if selecionado and str(selecionado).strip():
+            self.config["gemini_model"] = str(selecionado).strip()
+        self.salvar_config()
+        return list(combinados)
 
     @staticmethod
     def _ler_json(path: Path, padrao: dict) -> dict:

@@ -21,6 +21,7 @@ from rpa.aprendizado_perfil import (
     PerfilAprendido,
     aprender_por_imagens,
     aprender_por_video,
+    listar_modelos_gemini,
     mesclar_perfil,
 )
 from rpa.lote import extrair_numero_chave, processar
@@ -312,6 +313,38 @@ class NovosRecursosTests(unittest.TestCase):
             self.assertEqual(app.vars_perfil["aliquota"].get(), "8,00")
             self.assertTrue(app.salvar_perfil_atual())
             self.assertTrue(app.gerenciador.perfil_aprovado("Raio-X"))
+        finally:
+            root.destroy()
+
+    def test_listagem_e_selecao_livre_de_modelos(self):
+        client = MagicMock()
+        client.models.list.return_value = [
+            SimpleNamespace(name="models/text-embedding-004", supported_actions=["embedContent"]),
+            SimpleNamespace(name="models/imagen-3.0-generate-002", supported_actions=["predict"]),
+            SimpleNamespace(name="models/gemini-2.5-flash", supported_actions=["generateContent"]),
+            SimpleNamespace(name="models/gemini-3.1-pro-preview", supported_actions=["generateContent"]),
+            SimpleNamespace(name="models/gemini-4-experimental", supported_actions=["generateContent"]),
+        ]
+        with patch("rpa.aprendizado_perfil.genai.Client", return_value=client):
+            modelos = listar_modelos_gemini("fake-key")
+        client.close.assert_called_once()
+        self.assertEqual(
+            modelos,
+            ["gemini-4-experimental", "gemini-3.1-pro-preview", "gemini-2.5-flash"],
+        )
+
+        root = tk.Tk()
+        root.withdraw()
+        try:
+            app = AssistenteApp(root, estado_dir=self.root / "ui_modelos", monitorar_cdp=False)
+            self.assertEqual(str(app.cb_modelo.cget("state")), "normal")
+            valores_iniciais = list(app.cb_modelo.cget("values"))
+            self.assertTrue(any(v.startswith("gemini-3") for v in valores_iniciais))
+
+            app.var_modelo.set("gemini-custom-qualquer-versao")
+            atualizados = app.gerenciador.registrar_modelos(["gemini-custom-qualquer-versao"], selecionado="gemini-custom-qualquer-versao")
+            self.assertIn("gemini-custom-qualquer-versao", atualizados)
+            self.assertEqual(app.gerenciador.config["gemini_model"], "gemini-custom-qualquer-versao")
         finally:
             root.destroy()
 

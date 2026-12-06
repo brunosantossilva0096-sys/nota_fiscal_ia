@@ -34,7 +34,7 @@ Na aba **Emissão de Notas**, marque ou desmarque **Baixar arquivos da nota (XML
 ## Editar campos e aprender novos serviços (Imagens / Vídeo)
 
 - **Edição manual (aba Campos da Nota e Perfis):** permite criar múltiplos perfis nomeados e editar emitente, regime, município, código de tributação nacional, imunidade/exportação de ISSQN, NBS, retenção de ISSQN, PIS/COFINS, retenção PIS/COFINS/CSLL, modo de tributos, alíquota, prévia e **Campos Extras** por etapa (`Pessoas`, `Servico`, `Tributacao`).
-- **Aprendizado por IA (aba Aprender Serviço):** envie prints em ordem passo a passo ou um vídeo gravado de outro serviço com sua `GEMINI_API_KEY`. O assistente extrai automaticamente os campos fiscais constantes e carrega o resultado diretamente na aba de edição para revisão e aprovação.
+- **Aprendizado por IA (aba Aprender Serviço):** envie prints em ordem passo a passo ou um vídeo gravado de outro serviço com sua `GEMINI_API_KEY`. Você pode escolher qualquer modelo da lista, digitar o ID de qualquer modelo (preview/novo/customizado) ou clicar em **Buscar Modelos ↻** para listar os modelos disponíveis na sua chave API. O assistente extrai os campos fiscais constantes e carrega o resultado na aba de edição para revisão e aprovação.
 
 ## Divergências e recuperação
 

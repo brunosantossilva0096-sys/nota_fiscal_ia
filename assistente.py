@@ -17,12 +17,14 @@ from rpa.aprendizado_perfil import (
     PerfilAprendido,
     aprender_por_imagens,
     aprender_por_video,
+    listar_modelos_gemini,
     mesclar_perfil,
 )
 from rpa.lote import executar
 from rpa.perfis import (
     ACOES_EXTRAS,
     ETAPAS_EXTRAS,
+    MODELOS_PADRAO_GEMINI,
     OPCOES_MODO_TRIBUTOS,
     OPCOES_PIS,
     OPCOES_REGIME,
@@ -444,7 +446,7 @@ class AssistenteApp:
         key_card = ttk.Frame(self.tab_aprender, style="Card.TFrame", padding=12)
         key_card.pack(fill="x", pady=(0, 10))
         ttk.Label(key_card, text="Configuração da IA Multimodal (Gemini)", style="CardTitle.TLabel").grid(
-            row=0, column=0, columnspan=4, sticky="w", pady=(0, 6)
+            row=0, column=0, columnspan=6, sticky="w", pady=(0, 6)
         )
         key_card.columnconfigure(1, weight=1)
 
@@ -454,12 +456,22 @@ class AssistenteApp:
         self.ent_api_key = ttk.Entry(key_card, textvariable=self.var_api_key, show="*")
         self.ent_api_key.grid(row=1, column=1, sticky="ew", padx=(0, 6))
         self.var_mostrar_key = tk.BooleanVar(value=False)
-        ttk.Button(key_card, text="Mostrar", style="Secondary.TButton", command=self._alternar_visibilidade_chave).grid(row=1, column=2, padx=(0, 6))
+        ttk.Button(key_card, text="Mostrar", style="Secondary.TButton", command=self._alternar_visibilidade_chave).grid(row=1, column=2, padx=(0, 10))
 
-        self.var_modelo = tk.StringVar(value=self.gerenciador.config.get("gemini_model", "gemini-2.5-flash"))
-        ttk.Combobox(
-            key_card, textvariable=self.var_modelo, values=["gemini-2.5-flash", "gemini-2.5-pro"], state="readonly", width=18
-        ).grid(row=1, column=3)
+        ttk.Label(key_card, text="Modelo:", style="Card.TLabel").grid(row=1, column=3, sticky="w", padx=(0, 6))
+        self.var_modelo = tk.StringVar(value=self.gerenciador.config.get("gemini_model", MODELOS_PADRAO_GEMINI[1]))
+        self.cb_modelo = ttk.Combobox(
+            key_card,
+            textvariable=self.var_modelo,
+            values=self.gerenciador.config.get("modelos_disponiveis", list(MODELOS_PADRAO_GEMINI)),
+            state="normal",
+            width=26,
+        )
+        self.cb_modelo.grid(row=1, column=4, padx=(0, 6))
+        self.btn_listar_modelos = ttk.Button(
+            key_card, text="Buscar Modelos ↻", style="Secondary.TButton", command=self._buscar_modelos_api
+        )
+        self.btn_listar_modelos.grid(row=1, column=5)
 
         self.var_lembrar_key = tk.BooleanVar(value=bool(self.gerenciador.config.get("lembrar_chave", False)))
         tk.Checkbutton(
@@ -470,6 +482,11 @@ class AssistenteApp:
             fg="#183742",
             activebackground="#ffffff",
         ).grid(row=2, column=1, sticky="w", pady=(4, 0))
+        ttk.Label(
+            key_card,
+            text="Escolha na lista, digite qualquer ID de modelo ou clique em 'Buscar Modelos ↻'.",
+            style="CardMuted.TLabel",
+        ).grid(row=2, column=3, columnspan=3, sticky="w", pady=(4, 0))
 
         src_card = ttk.Frame(self.tab_aprender, style="Card.TFrame", padding=12)
         src_card.pack(fill="x", pady=(0, 10))
@@ -1064,12 +1081,35 @@ class AssistenteApp:
         if arq:
             self.var_video_path.set(arq)
 
+    def _buscar_modelos_api(self) -> None:
+        api_key = self.var_api_key.get().strip()
+        if not api_key:
+            messagebox.showwarning("Chave Gemini", "Informe a chave GEMINI_API_KEY para consultar os modelos disponíveis.")
+            return
+        self.btn_listar_modelos.configure(state="disabled")
+        self.prog_aprender.start(12)
+        self._escrever_aprendizado("Consultando modelos disponíveis na sua conta Gemini…\n")
+
+        def run():
+            try:
+                modelos = listar_modelos_gemini(api_key)
+                self.events.put(("models_ok", modelos))
+            except Exception as exc:
+                msg = str(exc) if isinstance(exc, (ValueError, RuntimeError)) else f"{type(exc).__name__}: {exc}"
+                self.events.put(("models_err", msg))
+
+        threading.Thread(target=run, daemon=True).start()
+
     def _iniciar_aprendizado(self) -> None:
         if self.analyzing:
             return
         api_key = self.var_api_key.get().strip()
         if not api_key:
             messagebox.showwarning("Chave Gemini", "Informe a chave GEMINI_API_KEY antes de iniciar a análise.")
+            return
+        modelo = self.var_modelo.get().strip()
+        if not modelo:
+            messagebox.showwarning("Modelo Gemini", "Informe ou selecione um modelo antes de iniciar a análise.")
             return
         modo = self.var_modo_aprendizado.get()
         if modo == "imagens" and not self.imagens_lista:
@@ -1081,19 +1121,18 @@ class AssistenteApp:
 
         self.gerenciador.config["lembrar_chave"] = bool(self.var_lembrar_key.get())
         self.gerenciador.config["gemini_api_key"] = api_key if self.var_lembrar_key.get() else ""
-        self.gerenciador.config["gemini_model"] = self.var_modelo.get()
-        self.gerenciador.salvar_config()
+        atualizados = self.gerenciador.registrar_modelos([modelo], selecionado=modelo)
+        self.cb_modelo.configure(values=atualizados)
 
         self.analyzing = True
         self.ultimo_aprendizado = None
         self.btn_analisar.configure(state="disabled")
         self.btn_aplicar_aprendizado.configure(state="disabled")
         self.prog_aprender.start(12)
-        self._escrever_aprendizado("Iniciando análise multimodal…\n")
+        self._escrever_aprendizado(f"Iniciando análise multimodal com '{modelo}'…\n")
 
         imagens = list(self.imagens_lista)
         video_path = Path(self.var_video_path.get().strip())
-        modelo = self.var_modelo.get()
         fps = float(self.var_fps.get())
 
         def run():
@@ -1204,6 +1243,25 @@ class AssistenteApp:
                 self.btn_analisar.configure(state="normal")
                 self._escrever_aprendizado("Falha na análise:\n" + payload)
                 messagebox.showerror("Erro na análise", payload)
+            elif kind == "models_ok":
+                if not self.analyzing:
+                    self.prog_aprender.stop()
+                self.btn_listar_modelos.configure(state="normal")
+                atual = self.var_modelo.get().strip()
+                combinados = self.gerenciador.registrar_modelos(payload, selecionado=atual or payload[0])
+                self.cb_modelo.configure(values=combinados)
+                if not atual:
+                    self.var_modelo.set(payload[0])
+                self._escrever_aprendizado(
+                    f"{len(payload)} modelo(s) disponíveis carregados da sua chave API:\n"
+                    + "\n".join(f"  - {m}" for m in payload)
+                )
+            elif kind == "models_err":
+                if not self.analyzing:
+                    self.prog_aprender.stop()
+                self.btn_listar_modelos.configure(state="normal")
+                self._escrever_aprendizado("Falha ao listar modelos:\n" + payload)
+                messagebox.showerror("Erro ao listar modelos", payload)
         self.root.after(150, self._poll_events)
 
     def _sair(self) -> None:

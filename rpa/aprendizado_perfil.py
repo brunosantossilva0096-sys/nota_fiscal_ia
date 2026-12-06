@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import time
 from pathlib import Path
 from typing import Literal
@@ -116,6 +117,45 @@ def _criar_cliente(api_key: str) -> genai.Client:
     )
 
 
+def listar_modelos_gemini(api_key: str) -> list[str]:
+    """Lista modelos compatíveis com generateContent disponíveis para a chave informada."""
+    chave = str(api_key or "").strip()
+    if not chave:
+        raise ValueError("Informe a chave da API Gemini (GEMINI_API_KEY).")
+    client = genai.Client(
+        api_key=chave,
+        http_options=types.HttpOptions(
+            timeout=30000,
+            retry_options=types.HttpRetryOptions(attempts=1),
+        ),
+    )
+    ignorar = ("embedding", "imagen", "veo", "aqa", "tts")
+    encontrados: list[str] = []
+    try:
+        for modelo in client.models.list():
+            nome = (getattr(modelo, "name", "") or "").removeprefix("models/").strip()
+            if not nome:
+                continue
+            acoes = getattr(modelo, "supported_actions", None)
+            if acoes and "generateContent" not in acoes:
+                continue
+            if any(termo in nome.lower() for termo in ignorar):
+                continue
+            encontrados.append(nome)
+    finally:
+        client.close()
+
+    unicos = list(dict.fromkeys(encontrados))
+    if not unicos:
+        raise RuntimeError("Nenhum modelo compatível foi retornado para esta chave.")
+
+    def _chave_ordem(nome: str):
+        nums = [int(n) for n in re.findall(r"\d+", nome)]
+        return (0 if nome.lower().startswith("gemini-") else 1, [-n for n in nums], nome.lower())
+
+    return sorted(unicos, key=_chave_ordem)
+
+
 def _esperar_arquivo_ativo(client: genai.Client, uploaded, check, log, prazo_s: int = 900):
     deadline = time.monotonic() + prazo_s
     while True:
@@ -135,11 +175,14 @@ def _esperar_arquivo_ativo(client: genai.Client, uploaded, check, log, prazo_s: 
 def aprender_por_imagens(
     imagens: list[Path],
     api_key: str,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3-flash-preview",
     log=lambda _msg: None,
     check=lambda: None,
 ) -> PerfilAprendido:
     """Analisa de 1 a 30 imagens em ordem cronológica e extrai os campos do perfil fiscal."""
+    model = str(model or "").strip()
+    if not model:
+        raise ValueError("Informe ou selecione o modelo Gemini.")
     caminhos = [Path(p) for p in imagens]
     if not caminhos:
         raise ValueError("Adicione pelo menos 1 imagem passo a passo.")
@@ -217,12 +260,15 @@ def aprender_por_imagens(
 def aprender_por_video(
     video_path: Path,
     api_key: str,
-    model: str = "gemini-2.5-flash",
+    model: str = "gemini-3-flash-preview",
     fps: float = 2.0,
     log=lambda _msg: None,
     check=lambda: None,
 ) -> PerfilAprendido:
     """Envia um vídeo de demonstração ao Gemini e extrai os parâmetros do perfil fiscal."""
+    model = str(model or "").strip()
+    if not model:
+        raise ValueError("Informe ou selecione o modelo Gemini.")
     video_path = Path(video_path)
     if not video_path.is_file() or video_path.suffix.lower() not in VIDEO_MIMES:
         raise ValueError("Selecione um vídeo MP4, MOV, AVI, WEBM ou MKV existente.")

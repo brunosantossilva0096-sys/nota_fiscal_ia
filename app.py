@@ -17,9 +17,11 @@ from pathlib import Path
 
 import streamlit as st
 
+from rpa.aprendizado_perfil import listar_modelos_gemini
 from rpa.customers import Customer, read_customers
 from rpa.jobs import Job
 from rpa.learning import learn
+from rpa.perfis import MODELOS_PADRAO_GEMINI
 from rpa.runner import run_batch
 from rpa.schema import Flow
 
@@ -121,7 +123,16 @@ def monitor():
 with st.sidebar:
     st.header("Configuração")
     api_key = st.text_input("GEMINI_API_KEY", type="password", value=os.getenv("GEMINI_API_KEY", ""), disabled=active())
-    model = st.selectbox("Modelo Gemini", ["gemini-2.5-pro", "gemini-2.5-flash"], disabled=active())
+    opcoes_modelo = list(dict.fromkeys([*st.session_state.get("api_models", []), *MODELOS_PADRAO_GEMINI]))
+    model_sel = st.selectbox("Modelo Gemini", opcoes_modelo, disabled=active())
+    modelo_custom = st.text_input("Outro modelo (opcional — digite o ID exato)", value="", disabled=active())
+    model = modelo_custom.strip() or model_sel
+    if st.button("Buscar modelos da conta", disabled=active() or not api_key.strip()):
+        try:
+            st.session_state["api_models"] = listar_modelos_gemini(api_key)
+            st.rerun()
+        except Exception as exc:
+            st.error(str(exc))
     fps = st.select_slider("Amostragem do vídeo (quadros/s)", options=[0.5, 1.0, 2.0, 4.0], value=2.0, disabled=active())
     st.caption("A API amostra quadros; aumentar a taxa ajuda em cliques rápidos, mas aumenta o uso de tokens. A disponibilidade do modelo depende da conta Google.")
     st.caption("A chave permanece na sessão, não é salva em arquivo. O vídeo será enviado ao Google ao iniciar a análise.")
