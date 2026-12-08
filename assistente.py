@@ -354,6 +354,7 @@ class AssistenteApp:
 
         self.vars_perfil = {
             "emitente_cnpj": tk.StringVar(),
+            "preencher_ibs_cbs": tk.StringVar(),
             "regime": tk.StringVar(),
             "municipio": tk.StringVar(),
             "tributacao": tk.StringVar(),
@@ -387,6 +388,7 @@ class AssistenteApp:
             "1. Pessoas e Emitente",
             [
                 ("emitente_cnpj", "CNPJ do Emitente (padrão do perfil)", None),
+                ("preencher_ibs_cbs", "Preencher informações IBS/CBS", ("Não", "Sim")),
                 ("regime", "Regime de Apuração no Simples Nacional", OPCOES_REGIME),
             ],
         )
@@ -882,6 +884,7 @@ class AssistenteApp:
         self.var_perfil_editor.set(nome)
         for chave in (
             "emitente_cnpj",
+            "preencher_ibs_cbs",
             "regime",
             "municipio",
             "tributacao",
@@ -961,6 +964,7 @@ class AssistenteApp:
 
         bruto = {
             "emitente_cnpj": self.vars_perfil["emitente_cnpj"].get(),
+            "preencher_ibs_cbs": self.vars_perfil["preencher_ibs_cbs"].get(),
             "regime": self.vars_perfil["regime"].get(),
             "municipio": self.vars_perfil["municipio"].get(),
             "tributacao": self.vars_perfil["tributacao"].get(),
@@ -1255,7 +1259,7 @@ class AssistenteApp:
                 if kind == "erro":
                     messagebox.showwarning(
                         "O lote parou",
-                        payload + "\n\nConfira a divergência indicada antes de continuar.",
+                        payload + "\n\nConfira o detalhe acima (e a aba do portal) antes de tentar novamente.",
                     )
                 else:
                     messagebox.showinfo("Concluído", payload)

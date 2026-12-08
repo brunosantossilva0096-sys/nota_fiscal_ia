@@ -1,6 +1,7 @@
 """Testes dos novos recursos: CNPJ padrão, modo sem download, perfis, aprendizado e interface."""
 from __future__ import annotations
 
+import html
 import json
 import tempfile
 import tkinter as tk
@@ -387,6 +388,136 @@ class NovosRecursosTests(unittest.TestCase):
             self.assertTrue(salvo["segundo_plano"])
         finally:
             root.destroy()
+
+    def test_dom_real_emissor_nacional_chosen_radios_ibs_cbs(self):
+        """Reproduz o DOM real do portal (IBS/CBS travando data, rádios ocultos, Chosen, Select2, acentos)."""
+        perfil = normalizar_perfil(json.loads((BASE / "perfil_nacional.json").read_text("utf-8")))
+        nota = Nota(2, "REAL-1", "30890541000101", "12345678900", "JOAO DA SILVA", "us abdomen total", "80.00", "07/12/2026", "", "")
+
+        def chosen_html(sel_id, label, opcoes, visivel=True, selecionado="", disabled=False):
+            disp = "" if visivel else "style='display:none'"
+            opts = "".join(
+                f"<option {'selected' if o == selecionado else ''}>{o}</option>" for o in [""] + opcoes
+            )
+            lis = "".join(
+                f"<li class='active-result' onclick=\"var s=document.getElementById('{sel_id}');s.value=this.textContent;var c=this.closest('.chosen-container');c.querySelector('.chosen-single span').textContent=this.textContent;c.querySelector('.chosen-drop').style.display='none';s.dispatchEvent(new Event('change'))\">{o}</li>"
+                for o in opcoes
+            )
+            txt_sel = selecionado or "Selecione..."
+            dis_attr = "disabled" if disabled else ""
+            dis_cls = "chosen-disabled" if disabled else ""
+            return (
+                f"<div class='form-group' id='grp_{sel_id}' {disp}>"
+                f"<label>{label}*</label>"
+                f"<select id='{sel_id}' class='form-control form-chosen' style='display:none' {dis_attr}>{opts}</select>"
+                f"<div class='chosen-container {dis_cls}'>"
+                f"<a class='chosen-single' onclick=\"if(!this.parentElement.classList.contains('chosen-disabled')){{var d=this.nextElementSibling;d.style.display=d.style.display==='block'?'none':'block'}}\"><span>{txt_sel}</span></a>"
+                f"<div class='chosen-drop' style='display:none'><div class='chosen-search'><input type='text' readonly></div><ul class='chosen-results'>{lis}</ul></div>"
+                f"</div></div>"
+            )
+
+        def s2_html(sel_id, label, opcao):
+            return (
+                f"<div class='form-group'>"
+                f"<label>{label}*</label>"
+                f"<select id='{sel_id}' style='display:none'><option></option><option>{opcao}</option></select>"
+                f"<span class='select2-selection' onclick=\"var d=document.getElementById('s2drop');d.dataset.target='{sel_id}';d.dataset.opt={html.escape(json.dumps(opcao))};d.style.display='block';document.getElementById('s2res').innerHTML='';\">Selecione</span>"
+                f"</div>"
+            )
+
+        pessoas_html = (
+            "<div class='form-group'><label>Preencher as informações IBS/CBS?*</label>"
+            "<label><input type='radio' name='PreencherInfoIBSCBS' style='display:none' value='1'>Sim</label>"
+            "<label onclick=\"this.querySelector('input').checked=true;document.getElementById('DataCompetencia').disabled=false\">"
+            "<input type='radio' name='PreencherInfoIBSCBS' style='display:none' value='0'>Não</label></div>"
+            "<div class='form-group'><label>Data de Competência*</label>"
+            "<input id='DataCompetencia' disabled onchange=\"document.getElementById('Prestador_Inscricao').value='30.890.541/0001-01';document.getElementById('grp_Regime').style.display='block';document.getElementById('Tomador_Inscricao').disabled=false\"></div>"
+            "<div class='form-group'><label>Você irá emitir esta NFS-e como?*</label>"
+            "<label><input type='radio' name='TipoEmitente' style='display:none' disabled checked>Prestador/Fornecedor</label></div>"
+            "<div class='form-group'><label>CNPJ</label><input id='Prestador_Inscricao' readonly value=''></div>"
+            + chosen_html("Regime", "Regime de Apuração dos Tributos no Simples Nacional", [perfil["regime"]], visivel=False)
+            + "<section><h3>TOMADOR/ADQUIRENTE DO SERVIÇO</h3>"
+            "<label><input type='radio' name='Tomador_LocalDomicilio' style='display:none' disabled checked>Brasil</label>"
+            "<div class='form-group'><label>CPF/CNPJ*</label><div class='input-group'>"
+            "<input id='Tomador_Inscricao' disabled>"
+            "<button type='button' id='btn_Tomador_Inscricao_pesquisar' onclick=\"document.getElementById('Tomador_Nome').value='JOÃO DA SILVA'\"></button>"
+            "</div></div>"
+            "<div class='form-group'><label>Nome/Razão Social*</label><input id='Tomador_Nome' readonly value=''></div>"
+            "<div class='form-group'><label>E-mail</label><input id='Tomador_Email'></div></section>"
+            # Seções ocultas duplicadas exatamente como no portal real (Destinatário / Intermediário).
+            "<section style='display:none'><label>CPF/CNPJ*</label><input><label>Nome/Razão Social*</label><input><label>E-mail</label><input></section>"
+            "<button id='btnAvancar' onclick=\"location.href='Servico'\">Avançar</button>"
+        )
+
+        servico_html = (
+            s2_html("Mun", "Município", perfil["municipio"])
+            + s2_html("Trib", "Código de Tributação Nacional", perfil["tributacao"])
+            + "<div class='form-group'><label>O serviço/fornecimento prestado é um caso de: imunidade, exportação de serviço ou não incidência do ISSQN?*</label>"
+            "<label onclick=\"this.querySelector('input').checked=true\"><input type='radio' name='Imun' style='display:none'>Não</label>"
+            "<label onclick=\"this.querySelector('input').checked=true\"><input type='radio' name='Imun' style='display:none'>Sim</label></div>"
+            + s2_html("Nbs", "Item da NBS correspondente ao serviço/fornecimento prestado", perfil["nbs"])
+            + "<div class='form-group'><label>Descrição do Serviço/Fornecimento*</label><textarea></textarea></div>"
+            "<div id='s2drop' class='select2-container--open' style='display:none'>"
+            "<input class='select2-search__field' onkeyup=\"var d=document.getElementById('s2drop');if(this.value.length>=3){document.getElementById('s2res').innerHTML='<div class=select2-results__option onclick=selS2()>'+d.dataset.opt+'</div>'}\">"
+            "<div id='s2res'></div></div>"
+            "<script>function selS2(){var d=document.getElementById('s2drop');var s=document.getElementById(d.dataset.target);s.value=d.dataset.opt;s.nextElementSibling.textContent=d.dataset.opt;d.style.display='none';}</script>"
+            "<button onclick=\"location.href='Tributacao'\">Avançar</button>"
+        )
+
+        tributacao_html = (
+            "<div class='form-group'><label>Valor da operação/serviço prestado*</label><input id='ValServ'></div>"
+            "<div class='form-group'><label>Há retenção do ISSQN pelo Tomador ou pelo Intermediário?*</label>"
+            "<label onclick=\"this.querySelector('input').checked=true\"><input type='radio' name='RetISS' style='display:none'>Não</label></div>"
+            + chosen_html("Pis", "Situação Tributária do PIS/COFINS", [perfil["pis"]])
+            + chosen_html("RetPis", "Tipo de retenção do PIS/COFINS/CSLL", [perfil["retencao"]], selecionado=perfil["retencao"], disabled=True)
+            + "<section><h3>VALOR APROXIMADO DOS TRIBUTOS</h3>"
+            "<label onclick=\"this.querySelector('input').checked=true\"><input type='radio' name='ValTrib' style='display:none'>Informar alíquota do Simples Nacional</label></section>"
+            "<div class='form-group'><label>Alíquota no Simples Nacional*</label><input value='10,40'></div>"
+            "<button onclick=\"location.href='EmitirNFSe'\">Avançar</button>"
+        )
+
+        previa_html = (
+            "<section><h3>Tomador/Adquirente do Serviço</h3>"
+            "<div class='row'><label>Nome/Razão Social:</label><div>JOÃO DA SILVA</div></div>"
+            "<div class='row'><label>CPF:</label><div>123.456.789-00</div></div></section>"
+            f"<div class='row'><label>Descrição do Serviço/Fornecimento:</label><div>{nota.descricao}</div></div>"
+            f"<div class='row'><label>Local de Fornecimento/Prestação do Serviço:</label><div>{perfil['municipio']}</div></div>"
+            f"<div class='row'><label>Item da NBS correspondente ao serviço/fornecimento prestado:</label><div>{perfil['nbs']}</div></div>"
+            "<div class='row'><label>Tributação do ISSQN sobre o serviço prestado:</label><div>Operação Tributável</div></div>"
+            "<div class='row'><label>Regime Especial de Tributação:</label><div>Nenhum</div></div>"
+            "<div class='row'><label>Valor da operação/serviço prestado:</label><div>R$ 80,00</div></div>"
+            "<div class='row'><label>Há retenção do ISSQN pelo Tomador ou pelo Intermediário:</label><div>Não</div></div>"
+            "<button onclick=\"location.href='/EmissorNacional/NFSe/Index'\">Emitir NFS-e</button>"
+        )
+
+        recibo_html = f"<p>A NFS-e foi gerada com sucesso</p><p>{'2' * 50}</p>"
+
+        site = {
+            "/EmissorNacional/DPS/Pessoas": pessoas_html,
+            "/EmissorNacional/DPS/Servico": servico_html,
+            "/EmissorNacional/DPS/Tributacao": tributacao_html,
+            "/EmissorNacional/DPS/EmitirNFSe": previa_html,
+            "/EmissorNacional/NFSe/Index": recibo_html,
+        }
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                from urllib.parse import urlsplit as _us
+                page.route(
+                    "**/*",
+                    lambda req: req.fulfill(body=site[_us(req.request.url).path], content_type="text/html; charset=utf-8")
+                    if _us(req.request.url).path in site
+                    else req.abort(),
+                )
+                page.goto("https://www.nfse.gov.br/EmissorNacional/DPS/Pessoas")
+                adapter = Nacional(page, lambda _m: None, perfil)
+                adapter.preencher(nota)
+                self.assertEqual(adapter.etapa, "EmitirNFSe")
+                adapter.emitir()
+                self.assertEqual(adapter.chave_recibo(), "2" * 50)
+            finally:
+                browser.close()
 
 
 if __name__ == "__main__":

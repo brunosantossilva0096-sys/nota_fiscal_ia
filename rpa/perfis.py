@@ -62,6 +62,7 @@ ACOES_EXTRAS = ("fill", "select", "radio", "check")
 
 DEFAULTS_PERFIL = {
     "emitente_cnpj": CNPJ_PADRAO,
+    "preencher_ibs_cbs": "Não",
     "municipio": "Paço do Lumiar/MA",
     "regime": OPCOES_REGIME[0],
     "tributacao": "04.02.05 - Ultra-sonografia, ressonância magnética, radiologia, tomografia e congêneres.",
@@ -126,7 +127,7 @@ def normalizar_perfil(dados: dict) -> dict:
             raise ValueError(f"O campo obrigatório '{nome}' não pode ficar vazio.")
         perfil[obrigatorio] = texto
 
-    for campo_sn in ("imunidade_issqn", "retencao_issqn"):
+    for campo_sn in ("preencher_ibs_cbs", "imunidade_issqn", "retencao_issqn"):
         val = str(perfil.get(campo_sn, "Não")).strip()
         if val not in {"Não", "Sim"}:
             raise ValueError(f"O campo '{campo_sn}' deve ser 'Não' ou 'Sim'.")

@@ -247,7 +247,8 @@ def executar_simulacao(
         if rota == "Pessoas":
             return (
                 STYLE + BANNER + "<h2>1/4 · Pessoas (Simulado)</h2>"
-                "<section><label>Data de Competência<input type='text'></label></section>"
+                + _radio("Preencher as informações IBS/CBS?", ["Sim", "Não"])
+                + "<section><label>Data de Competência<input type='text'></label></section>"
                 + _radio("Você irá emitir esta NFS-e como?", ["Prestador/Fornecedor"], "Prestador/Fornecedor")
                 + f"<section><label>CNPJ<input type='text' disabled value='{html.escape(_format_doc(n.emitente))}'></label>"
                 + _select("Regime de Apuração dos Tributos no Simples Nacional", perfil["regime"])

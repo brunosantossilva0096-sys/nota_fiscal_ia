@@ -176,6 +176,13 @@ def executar(arquivo, perfil, destino, estado, log, check, baixar_notas: bool = 
         portal = Nacional(tabs[0], log, perfil, check)
         try:
             processar(planilha, portal, destino, estado, log, check, baixar_notas=baixar_notas, callback_linha=callback_linha)
+        except (ValueError, PermissionError):
+            raise
+        except Exception as exc:
+            etapa = getattr(portal, "ultima_acao", "") or getattr(portal, "etapa", "portal")
+            raise ValueError(
+                f"Falha no portal durante '{etapa}' ({type(exc).__name__}). Confira a aba do Emissor Nacional."
+            ) from exc
         finally:
             portal.fechar()
         # Sair do cliente desconecta Playwright. A janela autenticada continua aberta.

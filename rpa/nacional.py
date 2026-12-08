@@ -1,11 +1,13 @@
-"""Adaptador da Emissão Completa observada na gravação. Só age no DOM esperado."""
+"""Adaptador da Emissão Completa do Emissor Nacional (nfse.gov.br). Só age no DOM esperado."""
 import re
+import time
+import unicodedata
 from decimal import Decimal
-from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect
 
+from .customers import parse_amount
 from .planilha import documento
 
 BASE = "https://www.nfse.gov.br/EmissorNacional/DPS/"
@@ -19,7 +21,15 @@ def oficial(url):
 
 
 def rotulo(text):
-    return re.compile(r"^\s*" + re.escape(text).replace("/", r"\/") + r"\s*[:*.]?\s*$", re.I)
+    base = str(text or "").strip().rstrip(":*.?")
+    return re.compile(r"^\s*" + re.escape(base).replace("/", r"\/") + r"(?:\s*[:*.?])*\s*$", re.I)
+
+
+def normalizar_texto(text):
+    sem_acento = "".join(
+        c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c)
+    )
+    return " ".join(sem_acento.split()).casefold().rstrip(":*.?")
 
 
 def unico(loc, nome):
@@ -27,9 +37,9 @@ def unico(loc, nome):
         try:
             loc.first.wait_for(state="attached", timeout=10_000)
         except Exception as exc:
-            raise ValueError(f"Não encontrei {nome} na tela esperada em 10 segundos.") from exc
+            raise ValueError(f"Não encontrei '{nome}' na tela esperada em 10 segundos.") from exc
     if loc.count() != 1:
-        raise ValueError(f"Elemento ausente ou ambíguo: {nome}. Compare o portal com o mapeamento.")
+        raise ValueError(f"Elemento ausente ou ambíguo: '{nome}' (encontrados: {loc.count()}). Confira a tela no portal.")
     return loc
 
 
@@ -38,10 +48,15 @@ class Nacional:
         self.p, self.log, self.perfil, self.check = page, log, perfil, check
         self.inicio = "https://" + urlsplit(page.url).netloc + "/EmissorNacional/DPS/Pessoas"
         self.etapa = ""
+        self.ultima_acao = "Inicialização"
         self.dialogo = False
+        self.ultima_msg_dialogo = ""
+
         def dialogo(dialog):
             self.dialogo = True
+            self.ultima_msg_dialogo = (dialog.message or "").strip()
             dialog.dismiss()
+
         self._dialog = dialogo
         self.p.on("dialog", self._dialog)
         self.p.set_default_timeout(10_000)
@@ -49,83 +64,274 @@ class Nacional:
     def fechar(self):
         self.p.remove_listener("dialog", self._dialog)
 
+    def _rotas_validas(self, etapa):
+        alvo = etapa.strip("/").lower()
+        rotas = {"/emissornacional/dps/" + alvo}
+        if alvo.startswith("nfse"):
+            rotas.add("/emissornacional/" + alvo)
+        return rotas
+
     def tela(self, fim):
         self.etapa = fim
-        padrao = re.compile(r"^https://(?:www\.)?nfse\.gov\.br/emissornacional/dps/" + re.escape(fim) + r"/?(?:\?.*)?$", re.I)
-        expect(self.p).to_have_url(padrao, timeout=10_000)
+        self.ultima_acao = "Tela " + fim
+        prefixo = r"/emissornacional/(?:dps/)?" if fim.lower().startswith("nfse") else r"/emissornacional/dps/"
+        padrao = re.compile(r"^https://(?:www\.)?nfse\.gov\.br" + prefixo + re.escape(fim) + r"/?(?:\?.*)?$", re.I)
+        expect(self.p).to_have_url(padrao, timeout=15_000)
         self.guarda()
         self.log("Tela: " + fim)
 
     def guarda(self):
         self.check()
         path = urlsplit(self.p.url).path.rstrip("/").lower()
-        if not oficial(self.p.url) or path != "/emissornacional/dps/" + self.etapa.lower():
-            raise ValueError("Tela ou sessão mudou. Confira o portal antes de prosseguir.")
-        if self.dialogo or self.p.locator("[role=alertdialog]:visible, .modal.show:visible, .modal.in:visible").count():
-            raise ValueError("O portal exibiu um aviso. Confira a mensagem na janela autenticada.")
+        if not oficial(self.p.url) or path not in self._rotas_validas(self.etapa):
+            raise ValueError(f"Tela ou sessão mudou (esperado: {self.etapa}, atual: {path}). Confira o portal antes de prosseguir.")
+        if self.dialogo:
+            extra = f": {self.ultima_msg_dialogo}" if self.ultima_msg_dialogo else "."
+            raise ValueError("O portal exibiu um aviso" + extra)
+        modais = self.p.locator("[role=alertdialog]:visible, .modal.show:visible, .modal.in:visible")
+        if modais.count():
+            try:
+                texto = " ".join(modais.first.inner_text().split())[:180]
+            except Exception:
+                texto = ""
+            extra = f": {texto}" if texto else "."
+            raise ValueError("O portal exibiu uma mensagem" + extra)
+
+    def aguardar_portal(self):
+        """Aguarda desaparecer o overlay 'Por favor, aguarde...' comum nas chamadas AJAX do Emissor Nacional."""
+        self.check()
+        self.p.wait_for_timeout(150)
+        for seletor in (
+            ".blockUI:visible",
+            ".loading:visible",
+            ".loading-overlay:visible",
+        ):
+            loc = self.p.locator(seletor)
+            if loc.count():
+                try:
+                    loc.first.wait_for(state="hidden", timeout=20_000)
+                except Exception:
+                    pass
+        aguarde = self.p.get_by_text("Por favor, aguarde", exact=False).filter(visible=True)
+        if aguarde.count():
+            try:
+                aguarde.first.wait_for(state="hidden", timeout=20_000)
+            except Exception:
+                pass
+        self.guarda()
 
     def el(self, label, scope=None):
         self.guarda()
+        self.ultima_acao = f"{self.etapa} / campo '{label}'"
         self.log("Conferindo campo: " + label)
         scope = scope if scope is not None else self.p
         override = self.perfil.get("seletores", {}).get(self.etapa + "/" + label)
         if override:
             return unico(scope.locator(override), label)
+
         loc = scope.get_by_label(rotulo(label))
-        if loc.count() == 1:
+        vis = loc.filter(visible=True)
+        if vis.count() == 1:
+            return vis
+        if loc.count() == 1 and loc.evaluate("e => e.tagName") == "SELECT":
             return loc
-        # Alguns formulários associam visualmente o label ao grupo, sem atributo for.
-        lab = unico(scope.locator("label").filter(has_text=rotulo(label)), label)
-        return unico(lab.locator("..").locator("input:not([type=hidden]), textarea, select").filter(
-            visible=True), label)
+
+        # Emissor Nacional usa <label> sem atributo for dentro do .form-group.
+        lab_vis = scope.locator("label").filter(visible=True).filter(has_text=rotulo(label))
+        lab = unico(lab_vis if lab_vis.count() else scope.locator("label").filter(has_text=rotulo(label)), label)
+
+        parent = lab
+        for _ in range(2):
+            parent = parent.locator("..")
+            if parent.evaluate("e => ['BODY','HTML','FORM','MAIN'].includes(e.tagName)"):
+                break
+            selects = parent.locator("select")
+            if selects.count() == 1:
+                return selects
+            controles = parent.locator(
+                "input:not([type=hidden]):not([type=radio]):not([type=checkbox]), textarea"
+            ).filter(visible=True)
+            if controles.count() == 1:
+                return controles
+            qualquer = parent.locator("input:not([type=hidden]), textarea, select").filter(visible=True)
+            if qualquer.count() == 1:
+                return qualquer
+        return unico(lab.locator("..").locator("input:not([type=hidden]), textarea, select").filter(visible=True), label)
 
     def grupo(self, titulo, anchor):
-        lab = unico(self.p.get_by_text(rotulo(titulo)), titulo)
+        self.ultima_acao = f"{self.etapa} / seção '{titulo}'"
+        vis_titulo = self.p.get_by_text(rotulo(titulo)).filter(visible=True)
+        lab = unico(vis_titulo if vis_titulo.count() else self.p.get_by_text(rotulo(titulo)), titulo)
         # Menor seção que contém o campo procurado. Nunca usa a página inteira.
-        for _ in range(5):
+        for _ in range(6):
+            lab = lab.locator("..")
+            if lab.evaluate("e => ['BODY','HTML','FORM','MAIN'].includes(e.tagName)"):
+                break
+            if lab.get_by_text(rotulo(anchor)).filter(visible=True).count() == 1:
+                return lab
+        # Fallback caso o anchor ainda esteja oculto em páginas de teste simples.
+        lab = unico(vis_titulo if vis_titulo.count() else self.p.get_by_text(rotulo(titulo)), titulo)
+        for _ in range(6):
             lab = lab.locator("..")
             if lab.evaluate("e => ['BODY','HTML','FORM','MAIN'].includes(e.tagName)"):
                 break
             if lab.get_by_text(rotulo(anchor)).count() == 1:
                 return lab
-        raise ValueError(f"Não identifiquei a seção {titulo}.")
+        raise ValueError(f"Não identifiquei a seção '{titulo}' na tela {self.etapa}.")
 
-    def opcao(self, titulo, valor, apenas_conferir=False):
+    def _resolver_radio(self, bloco, titulo, valor):
+        ariaradio = bloco.get_by_role("radio", name=rotulo(valor))
+        if ariaradio.count() == 1:
+            return ariaradio, None
+
+        # Portal real (Bootstrap 3 / skin customizado): <input type="radio"> fica oculto e <label> fica visível.
+        labels_vis = bloco.locator("label").filter(visible=True).filter(has_text=rotulo(valor))
+        opt_label = unico(labels_vis if labels_vis.count() else bloco.locator("label").filter(has_text=rotulo(valor)), f"{titulo} / {valor}")
+
+        dentro = opt_label.locator("input[type=radio]")
+        if dentro.count() == 1:
+            return dentro, opt_label
+        anterior = opt_label.locator("xpath=preceding-sibling::input[@type='radio'][1]")
+        if anterior.count() == 1:
+            return anterior, opt_label
+        proximo = opt_label.locator("xpath=following-sibling::input[@type='radio'][1]")
+        if proximo.count() == 1:
+            return proximo, opt_label
+        no_pai = opt_label.locator("..").locator("input[type=radio]")
+        if no_pai.count() == 1:
+            return no_pai, opt_label
+        raise ValueError(f"Não localizei o botão de opção '{valor}' em '{titulo}'.")
+
+    def opcao(self, titulo, valor, apenas_conferir=False, scope=None):
         self.guarda()
+        self.ultima_acao = f"{self.etapa} / opção '{titulo}' -> '{valor}'"
         self.log(titulo + " → " + valor)
-        bloco = self.grupo(titulo, valor)
-        radio = unico(bloco.get_by_role("radio", name=rotulo(valor)), titulo + " / " + valor)
-        if not apenas_conferir:
-            radio.check()
-        expect(radio).to_be_checked()
+        bloco = scope if scope is not None else self.grupo(titulo, valor)
+        radio, opt_label = self._resolver_radio(bloco, titulo, valor)
+        if not apenas_conferir and not radio.is_checked():
+            if opt_label is not None and opt_label.is_visible():
+                opt_label.click()
+            if not radio.is_checked():
+                radio.check(force=True)
+                try:
+                    radio.dispatch_event("change")
+                except Exception:
+                    pass
+        expect(radio).to_be_checked(timeout=10_000)
+
+    def _valor_selecionado_igual(self, loc, texto):
+        alvo = normalizar_texto(texto)
+        try:
+            if loc.evaluate("e => e.tagName") == "SELECT":
+                atual = loc.evaluate("e => e.selectedIndex >= 0 && e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''")
+                if normalizar_texto(atual) == alvo:
+                    return True
+        except Exception:
+            pass
+        try:
+            box = loc.locator("..")
+            for sel in (".chosen-single span", ".chosen-single", ".select2-selection__rendered"):
+                el = box.locator(sel)
+                if el.count() == 1 and normalizar_texto(el.inner_text()) == alvo:
+                    return True
+        except Exception:
+            pass
+        return False
+
+    def _esperar_opcao_texto(self, locator, texto, timeout_s=10.0):
+        alvo_norm = normalizar_texto(texto)
+        fim = time.monotonic() + timeout_s
+        while time.monotonic() < fim:
+            self.check()
+            exata = locator.filter(has_text=rotulo(texto))
+            if exata.count() == 1:
+                return exata
+            try:
+                qtd = locator.count()
+                matches = []
+                for idx in range(qtd):
+                    txt = locator.nth(idx).inner_text()
+                    if normalizar_texto(txt) == alvo_norm:
+                        matches.append(idx)
+                if len(matches) == 1:
+                    return locator.nth(matches[0])
+            except Exception:
+                pass
+            self.p.wait_for_timeout(200)
+        return None
 
     def escolher(self, label, texto, busca=None):
         loc = self.el(label)
-        if loc.evaluate("el => el.tagName") == "SELECT" and loc.is_visible():
-            opts = loc.locator("option").all_text_contents()
-            if texto not in [x.strip() for x in opts]:
-                raise ValueError("Opção divergente em " + label)
-            loc.select_option(label=texto)
+        self.ultima_acao = f"{self.etapa} / seleção '{label}' -> '{texto}'"
+        if self._valor_selecionado_igual(loc, texto):
+            return
+
+        tag = loc.evaluate("el => el.tagName")
+        if tag == "SELECT" and loc.is_visible():
+            opts = [x.strip() for x in loc.locator("option").all_text_contents()]
+            alvo_norm = normalizar_texto(texto)
+            correspondente = next((o for o in opts if normalizar_texto(o) == alvo_norm), None)
+            if correspondente is None:
+                raise ValueError(f"Opção divergente em '{label}': esperado '{texto}'.")
+            loc.select_option(label=correspondente)
         else:
-            # Select2: aciona apenas o widget que pertence a este campo.
-            widget = loc if loc.is_visible() else unico(loc.locator("..").locator(".select2-selection:visible"), label)
-            widget.click()
-            search = self.p.locator(".select2-container--open input.select2-search__field:visible")
-            if busca:
-                unico(search, "pesquisa de " + label).fill(busca)
-            option = self.p.locator(".select2-results__option:visible").filter(has_text=rotulo(texto))
-            option.click()
-        if loc.evaluate("el => el.tagName") == "SELECT":
-            expect(loc.locator("option:checked")).to_have_text(rotulo(texto))
+            box = loc.locator("..")
+            chosen = box.locator(".chosen-container:visible")
+            if not chosen.count():
+                chosen = loc.locator("../..").locator(".chosen-container:visible")
+
+            if chosen.count() == 1:
+                # jQuery Chosen (.form-chosen) usado nas telas do Emissor Nacional.
+                chosen.locator("a.chosen-single, ul.chosen-choices").first.click()
+                search = chosen.locator(".chosen-drop input[type=text]:visible")
+                if busca and search.count() == 1 and search.is_editable():
+                    search.fill("")
+                    search.press_sequentially(busca, delay=30)
+                resultados = chosen.locator("ul.chosen-results li.active-result:visible")
+                escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
+                if escolha is None:
+                    raise ValueError(f"Não encontrei a opção '{texto}' no campo '{label}'.")
+                escolha.click()
+            else:
+                # Select2 (usado nos campos com busca AJAX na etapa Serviço).
+                if loc.is_visible():
+                    widget = loc
+                else:
+                    s2 = box.locator(".select2-selection:visible")
+                    if not s2.count():
+                        s2 = loc.locator("../..").locator(".select2-selection:visible")
+                    widget = unico(s2, label)
+                widget.click()
+                search = self.p.locator(".select2-container--open input.select2-search__field:visible")
+                if busca and search.count() == 1:
+                    search.fill("")
+                    search.press_sequentially(busca, delay=35)
+                resultados = self.p.locator(".select2-results__option:visible")
+                escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
+                if escolha is None and busca and " - " in texto and search.count() == 1:
+                    # Fallback de pesquisa pela descrição caso o portal não encontre só pelo código.
+                    termo_alt = texto.split(" - ", 1)[1].strip()[:18]
+                    if termo_alt and termo_alt.lower() != busca.lower():
+                        search.fill("")
+                        search.press_sequentially(termo_alt, delay=35)
+                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=8.0)
+                if escolha is None:
+                    raise ValueError(f"Não encontrei a opção '{texto}' na pesquisa de '{label}'.")
+                escolha.click()
+
+        if not self._valor_selecionado_igual(loc, texto):
+            if tag == "SELECT":
+                expect(loc.locator("option:checked")).to_have_text(rotulo(texto), timeout=10_000)
 
     def botao(self, texto):
         self.guarda()
+        self.ultima_acao = f"{self.etapa} / botão '{texto}'"
         self.log("Acionando: " + texto)
-        btn = self.p.get_by_role("button", name=rotulo(texto))
+        btn = self.p.get_by_role("button", name=rotulo(texto)).filter(visible=True)
         if btn.count():
             return unico(btn, texto)
         link = self.p.locator("a.btn:visible").filter(has_text=rotulo(texto))
-        return unico(link if link.count() else self.p.get_by_role("link", name=rotulo(texto)), texto)
+        return unico(link if link.count() else self.p.get_by_role("link", name=rotulo(texto)).filter(visible=True), texto)
 
     def aplicar_extras(self, etapa):
         for item in self.perfil.get("campos_extras") or []:
@@ -144,82 +350,194 @@ class Nacional:
             elif acao == "check":
                 campo = self.el(rot)
                 if val.strip().lower() in {"", "1", "sim", "true", "marcar", "checked"}:
-                    campo.check()
+                    campo.check(force=True)
                 else:
-                    campo.uncheck()
+                    campo.uncheck(force=True)
+
+    def _preencher_valor_monetario(self, campo, valor_decimal_str):
+        esperado = Decimal(valor_decimal_str)
+        brl = valor_decimal_str.replace(".", ",")
+        campo.click()
+        campo.fill(brl)
+        campo.press("Tab")
+        try:
+            atual = parse_amount(campo.input_value())
+            if atual == esperado:
+                return
+        except ValueError:
+            pass
+        # Fallback para plugins maskMoney que exigem digitação tecla a tecla (centavos).
+        digitos = f"{int((esperado * 100).quantize(Decimal('1')))}"
+        campo.click()
+        campo.fill("")
+        campo.press_sequentially(digitos, delay=30)
+        campo.press("Tab")
+        try:
+            atual = parse_amount(campo.input_value())
+        except ValueError as exc:
+            raise ValueError(f"O campo de valor no portal não aceitou '{brl}' (ficou '{campo.input_value()}').") from exc
+        if atual != esperado:
+            raise ValueError(f"Valor preenchido no portal ({atual}) diverge do valor da planilha ({esperado}).")
 
     def preencher(self, n):
-        self.p.goto(self.inicio, wait_until="domcontentloaded", timeout=30000)
+        self.ultima_acao = "Abrindo tela Pessoas"
+        self.p.goto(self.inicio, wait_until="domcontentloaded", timeout=30_000)
         self.tela("Pessoas")
+        self.aguardar_portal()
+
+        # Nova pergunta obrigatória (2026) que desbloqueia o campo Data de Competência.
+        if self.p.locator("label").filter(visible=True).filter(has_text=rotulo("Preencher as informações IBS/CBS?")).count() == 1:
+            self.opcao("Preencher as informações IBS/CBS?", self.perfil.get("preencher_ibs_cbs", "Não"))
+            self.aguardar_portal()
+
         data = self.el("Data de Competência")
+        expect(data).to_be_enabled(timeout=10_000)
+        data.click()
         data.fill(n.data)
+        try:
+            data.dispatch_event("change")
+        except Exception:
+            pass
         data.press("Tab")
-        expect(data).to_have_value(n.data)
+        if self.p.locator(".datepicker-dropdown:visible").count():
+            data.press("Escape")
+        expect(data).to_have_value(n.data, timeout=10_000)
+        self.aguardar_portal()
+
         self.opcao("Você irá emitir esta NFS-e como?", "Prestador/Fornecedor", apenas_conferir=True)
         emitente = self.el("CNPJ")
-        expect(emitente).not_to_have_value("")
-        if documento(emitente.input_value()) != n.emitente:
-            raise ValueError("A sessão está em outro emitente.")
+        expect(emitente).not_to_have_value("", timeout=15_000)
+        cnpj_portal = documento(emitente.input_value())
+        if cnpj_portal != n.emitente:
+            raise ValueError(
+                f"A sessão autenticada está no CNPJ {emitente.input_value()}, mas a planilha/perfil exige {n.emitente}."
+            )
+
         self.escolher("Regime de Apuração dos Tributos no Simples Nacional", self.perfil["regime"])
+        self.aguardar_portal()
+
         tom = self.grupo("Tomador/Adquirente do Serviço", "CPF/CNPJ")
-        expect(unico(tom.get_by_role("radio", name=rotulo("Brasil")), "Tomador no Brasil")).to_be_checked()
+        self.opcao("Tomador no Brasil", "Brasil", apenas_conferir=False, scope=tom)
         doc = self.el("CPF/CNPJ", tom)
+        expect(doc).to_be_enabled(timeout=10_000)
+        doc.click()
         doc.fill(n.doc)
+        try:
+            atual_doc = documento(doc.input_value())
+        except ValueError:
+            atual_doc = ""
+        if atual_doc != n.doc:
+            doc.click()
+            doc.fill("")
+            doc.press_sequentially(n.doc, delay=25)
         if documento(doc.input_value()) != n.doc:
-            raise ValueError("CPF/CNPJ preenchido diverge da linha.")
+            raise ValueError(f"CPF/CNPJ preenchido no portal ('{doc.input_value()}') diverge da linha ({n.doc}).")
+
         busca = self.perfil.get("seletores", {}).get("Pessoas/Buscar tomador")
-        grupo = doc.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' input-group ')][1]")
-        lupa = tom.locator(busca) if busca else grupo.locator("button,a").filter(
-            has=self.p.locator(".fa-search,.glyphicon-search,.bi-search,[class*=magnifying-glass]"))
+        if busca:
+            lupa = tom.locator(busca)
+        elif tom.locator("#btn_Tomador_Inscricao_pesquisar:visible").count() == 1:
+            lupa = tom.locator("#btn_Tomador_Inscricao_pesquisar:visible")
+        else:
+            grupo_doc = doc.locator("xpath=ancestor::*[contains(concat(' ',normalize-space(@class),' '),' input-group ')][1]")
+            lupa = grupo_doc.locator("button,a").filter(
+                has=self.p.locator(".fa-search,.glyphicon-search,.bi-search,[class*=magnifying-glass]")
+            )
         unico(lupa, "lupa de CPF/CNPJ").click()
-        expect(self.el("Nome/Razão Social", tom)).to_have_value(rotulo(n.nome))
+        self.aguardar_portal()
+
+        nome_el = self.el("Nome/Razão Social", tom)
+        fim_espera = time.monotonic() + 10.0
+        while time.monotonic() < fim_espera:
+            self.guarda()
+            if nome_el.input_value().strip():
+                break
+            self.p.wait_for_timeout(200)
+        nome_portal = nome_el.input_value().strip()
+        if not nome_portal:
+            if nome_el.is_editable():
+                nome_el.fill(n.nome)
+            else:
+                raise ValueError(f"O portal não retornou o Nome/Razão Social para o CPF/CNPJ {n.doc}.")
+        elif normalizar_texto(nome_portal) != normalizar_texto(n.nome):
+            raise ValueError(
+                f"Nome na planilha ('{n.nome}') diverge do cadastro no portal ('{nome_portal}') para o CPF/CNPJ {n.doc}."
+            )
+
         if n.email:
             self.el("E-mail", tom).fill(n.email)
         self.aplicar_extras("Pessoas")
         self.botao("Avançar").click()
+
         self.tela("Servico")
+        self.aguardar_portal()
         self.escolher("Município", self.perfil["municipio"], self.perfil["municipio"].split("/")[0])
-        self.escolher("Código de Tributação Nacional", self.perfil["tributacao"], self.perfil["tributacao"].split(" ")[0].replace(".", ""))
+        self.escolher(
+            "Código de Tributação Nacional",
+            self.perfil["tributacao"],
+            self.perfil["tributacao"].split(" ")[0].replace(".", ""),
+        )
         imunidade = self.perfil.get("imunidade_issqn", "Não")
-        self.opcao("O serviço/fornecimento prestado é um caso de: imunidade, exportação de serviço ou não incidência do ISSQN?", imunidade)
+        self.opcao(
+            "O serviço/fornecimento prestado é um caso de: imunidade, exportação de serviço ou não incidência do ISSQN?",
+            imunidade,
+        )
+        self.aguardar_portal()
         self.escolher("Item da NBS correspondente ao serviço/fornecimento prestado", self.perfil["nbs"], self.perfil["nbs"].split(" ")[0])
         self.el("Descrição do Serviço/Fornecimento").fill(n.descricao)
         self.aplicar_extras("Servico")
         self.botao("Avançar").click()
+
         self.tela("Tributacao")
-        self.el("Valor da operação/serviço prestado").fill(n.valor.replace(".", ","))
+        self.aguardar_portal()
+        self._preencher_valor_monetario(self.el("Valor da operação/serviço prestado"), n.valor)
         retencao_issqn = self.perfil.get("retencao_issqn", "Não")
         self.opcao("Há retenção do ISSQN pelo Tomador ou pelo Intermediário?", retencao_issqn)
+        self.aguardar_portal()
         self.escolher("Situação Tributária do PIS/COFINS", self.perfil["pis"])
+        self.aguardar_portal()
         self.escolher("Tipo de retenção do PIS/COFINS/CSLL", self.perfil["retencao"])
         modo_tributos = self.perfil.get("modo_tributos", "Informar alíquota do Simples Nacional")
-        radio = unico(self.p.get_by_role("radio", name=rotulo(modo_tributos)), "Valor aproximado dos tributos")
-        radio.check()
+        self.opcao("Valor aproximado dos tributos", modo_tributos)
         if modo_tributos == "Informar alíquota do Simples Nacional":
             aliquota = self.el("Alíquota no Simples Nacional")
-            if aliquota.is_editable():
-                aliquota.fill(self.perfil["aliquota"])
-            expect(aliquota).to_have_value(self.perfil["aliquota"])
+            esperada = self.perfil["aliquota"].strip()
+            if aliquota.is_editable() and aliquota.input_value().strip() != esperada:
+                aliquota.fill(esperada)
+                aliquota.press("Tab")
+            if aliquota.input_value().strip().replace(".", ",") != esperada.replace(".", ","):
+                raise ValueError(
+                    f"Alíquota no Simples Nacional no portal ('{aliquota.input_value()}') diverge do perfil ('{esperada}')."
+                )
         self.aplicar_extras("Tributacao")
         self.botao("Avançar").click()
+
         self.tela("EmitirNFSe")
+        self.aguardar_portal()
         self.revisar(n)
 
     def revisar(self, n):
         # Confere os pares rótulo/valor da PRÉVIA, não apenas se o valor ocorre na página.
         def par(scope, label, valor):
-            loc = unico(scope.get_by_text(rotulo(label)), label)
+            self.ultima_acao = f"Prévia / conferência de '{label}'"
+            vis_loc = scope.get_by_text(rotulo(label)).filter(visible=True)
+            loc = unico(vis_loc if vis_loc.count() else scope.get_by_text(rotulo(label)), label)
+            lab_norm = normalizar_texto(label)
+            val_norm = normalizar_texto(valor)
             parent = loc
-            for _ in range(3):
+            for _ in range(4):
                 parent = parent.locator("..")
-                # Aceita um par simples em células vizinhas, sem procurar o valor
-                # em outra linha da prévia (p.ex., no total líquido).
-                content = " ".join(parent.inner_text().split()).casefold()
-                pair = re.fullmatch(re.escape(label.casefold()) + r"\s*:?\s*" +
-                                    re.escape(" ".join(valor.split()).casefold()), content)
-                if pair and parent.get_by_text(rotulo(valor)).filter(visible=True).count() == 1:
+                if parent.evaluate("e => ['BODY','HTML','FORM','MAIN'].includes(e.tagName)"):
+                    break
+                content_norm = normalizar_texto(parent.inner_text())
+                esperado = f"{lab_norm} {val_norm}"
+                # Aceita dois-pontos/interrogação entre rótulo e valor (ex.: "CPF: 123..." ou "Retenção?: Não").
+                limpo = re.sub(r"[:*?]+", " ", content_norm)
+                limpo = " ".join(limpo.split())
+                if limpo == esperado:
                     return
-            raise ValueError("Prévia divergente no campo " + label + ".")
+            raise ValueError(f"Prévia divergente no campo '{label}' (esperado: '{valor}').")
+
         toma = self.grupo("Tomador/Adquirente do Serviço", "Nome/Razão Social")
         par(toma, "Nome/Razão Social", n.nome)
         if len(n.doc) == 11:
@@ -245,7 +563,8 @@ class Nacional:
             self.tela(sign["tela"])
             self.botao(sign["botao"]).click()
         self.tela("NFSe/Index")
-        expect(self.p.get_by_text(rotulo(SUCCESS))).to_be_visible()
+        self.aguardar_portal()
+        expect(self.p.get_by_text(rotulo(SUCCESS))).to_be_visible(timeout=15_000)
 
     def chave_recibo(self):
         self.tela("NFSe/Index")
@@ -259,7 +578,7 @@ class Nacional:
                 continue
             self.guarda()
             btn = self.botao(label)
-            with self.p.expect_download(timeout=20000) as response:
+            with self.p.expect_download(timeout=20_000) as response:
                 btn.click()
             temp = target.with_suffix(".part")
             response.value.save_as(str(temp))
