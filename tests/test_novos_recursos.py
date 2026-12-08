@@ -416,12 +416,18 @@ class NovosRecursosTests(unittest.TestCase):
                 f"</div></div>"
             )
 
-        def s2_html(sel_id, label, opcao):
+        def s2_html(sel_id, label, opcao_retornada, disabled=False):
+            dis_attr = "disabled" if disabled else ""
+            dis_cls = "select2-container--disabled" if disabled else ""
+            # Reproduz .select2-hidden-accessible real (1x1 px, sem display:none, 0 options antes da busca AJAX!).
             return (
                 f"<div class='form-group'>"
-                f"<label>{label}*</label>"
-                f"<select id='{sel_id}' style='display:none'><option></option><option>{opcao}</option></select>"
-                f"<span class='select2-selection' onclick=\"var d=document.getElementById('s2drop');d.dataset.target='{sel_id}';d.dataset.opt={html.escape(json.dumps(opcao))};d.style.display='block';document.getElementById('s2res').innerHTML='';\">Selecione</span>"
+                f"<label><span>{label}<span class='asterisco'>*</span></span></label>"
+                f"<select id='{sel_id}' data-select2-id='{sel_id}' class='select2-hidden-accessible' {dis_attr} "
+                f"style='width:1px;height:1px;position:absolute;overflow:hidden'></select>"
+                f"<span class='select2 select2-container {dis_cls}'>"
+                f"<span class='select2-selection' style='display:inline-block;min-width:160px;min-height:28px' onclick=\"if(!this.parentElement.classList.contains('select2-container--disabled')){{var d=document.getElementById('s2drop');d.dataset.target='{sel_id}';d.dataset.opt={html.escape(json.dumps(opcao_retornada))};d.style.display='block';document.getElementById('s2res').innerHTML='';}}\">"
+                f"<span class='select2-selection__rendered'></span></span></span>"
                 f"</div>"
             )
 
@@ -450,17 +456,20 @@ class NovosRecursosTests(unittest.TestCase):
         )
 
         servico_html = (
-            s2_html("Mun", "Município", perfil["municipio"])
-            + s2_html("Trib", "Código de Tributação Nacional", perfil["tributacao"])
+            s2_html("Mun", "Município", "Paço do Lumiar/MA", disabled=False)
+            + s2_html("Trib", "Código de Tributação Nacional", perfil["tributacao"], disabled=True)
             + "<div class='form-group'><label>O serviço/fornecimento prestado é um caso de: imunidade, exportação de serviço ou não incidência do ISSQN?*</label>"
-            "<label onclick=\"this.querySelector('input').checked=true\"><input type='radio' name='Imun' style='display:none'>Não</label>"
-            "<label onclick=\"this.querySelector('input').checked=true\"><input type='radio' name='Imun' style='display:none'>Sim</label></div>"
-            + s2_html("Nbs", "Item da NBS correspondente ao serviço/fornecimento prestado", perfil["nbs"])
-            + "<div class='form-group'><label>Descrição do Serviço/Fornecimento*</label><textarea></textarea></div>"
-            "<div id='s2drop' class='select2-container--open' style='display:none'>"
-            "<input class='select2-search__field' onkeyup=\"var d=document.getElementById('s2drop');if(this.value.length>=3){document.getElementById('s2res').innerHTML='<div class=select2-results__option onclick=selS2()>'+d.dataset.opt+'</div>'}\">"
+            "<label onclick=\"var i=this.querySelector('input');if(!i.disabled){i.checked=true;document.getElementById('DescServ').removeAttribute('readonly');document.getElementById('Nbs').disabled=false;document.querySelector('#grp_Nbs .chosen-container').classList.remove('chosen-disabled');}\"><input id='radImun0' type='radio' name='Imun' disabled style='display:none'>Não</label>"
+            "<label><input id='radImun1' type='radio' name='Imun' disabled style='display:none'>Sim</label></div>"
+            + chosen_html("Nbs", "Item da NBS correspondente ao serviço/fornecimento prestado", [perfil["nbs"]], disabled=True)
+            + "<div class='form-group'><label>Descrição do Serviço/Fornecimento*</label><textarea id='DescServ' readonly></textarea></div>"
+            "<div id='s2drop' class='select2-container--open select2-dropdown' style='display:none'>"
+            "<input class='select2-search__field' oninput=\"var d=document.getElementById('s2drop');if(this.value.length>=3){document.getElementById('s2res').innerHTML='<div class=select2-results__option onclick=selS2()>'+d.dataset.opt+'</div>'}\">"
             "<div id='s2res'></div></div>"
-            "<script>function selS2(){var d=document.getElementById('s2drop');var s=document.getElementById(d.dataset.target);s.value=d.dataset.opt;s.nextElementSibling.textContent=d.dataset.opt;d.style.display='none';}</script>"
+            "<script>function selS2(){var d=document.getElementById('s2drop');var s=document.getElementById(d.dataset.target);s.innerHTML='<option selected>'+d.dataset.opt+'</option>';s.nextElementSibling.querySelector('.select2-selection__rendered').textContent=d.dataset.opt;d.style.display='none';"
+            "if(d.dataset.target==='Mun'){var t=document.getElementById('Trib');t.disabled=false;t.nextElementSibling.classList.remove('select2-container--disabled');}"
+            "if(d.dataset.target==='Trib'){document.getElementById('radImun0').disabled=false;document.getElementById('radImun1').disabled=false;}"
+            "}</script>"
             "<button onclick=\"location.href='Tributacao'\">Avançar</button>"
         )
 
@@ -481,7 +490,7 @@ class NovosRecursosTests(unittest.TestCase):
             "<div class='row'><label>Nome/Razão Social:</label><div>JOÃO DA SILVA</div></div>"
             "<div class='row'><label>CPF:</label><div>123.456.789-00</div></div></section>"
             f"<div class='row'><label>Descrição do Serviço/Fornecimento:</label><div>{nota.descricao}</div></div>"
-            f"<div class='row'><label>Local de Fornecimento/Prestação do Serviço:</label><div>{perfil['municipio']}</div></div>"
+            "<div class='row'><label>Local de Fornecimento/Prestação do Serviço:</label><div>Paço do Lumiar/MA</div></div>"
             f"<div class='row'><label>Item da NBS correspondente ao serviço/fornecimento prestado:</label><div>{perfil['nbs']}</div></div>"
             "<div class='row'><label>Tributação do ISSQN sobre o serviço prestado:</label><div>Operação Tributável</div></div>"
             "<div class='row'><label>Regime Especial de Tributação:</label><div>Nenhum</div></div>"

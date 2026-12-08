@@ -209,6 +209,7 @@ class Nacional:
         bloco = scope if scope is not None else self.grupo(titulo, valor)
         radio, opt_label = self._resolver_radio(bloco, titulo, valor)
         if not apenas_conferir and not radio.is_checked():
+            expect(radio).to_be_enabled(timeout=12_000)
             if opt_label is not None and opt_label.is_visible():
                 opt_label.click()
             if not radio.is_checked():
@@ -219,12 +220,25 @@ class Nacional:
                     pass
         expect(radio).to_be_checked(timeout=10_000)
 
-    def _valor_selecionado_igual(self, loc, texto):
-        alvo = normalizar_texto(texto)
+    @staticmethod
+    def _texto_compativel(candidato, esperado, aceitar_uf=False):
+        cand_norm = normalizar_texto(candidato)
+        esp_norm = normalizar_texto(esperado)
+        if not cand_norm or not esp_norm:
+            return False
+        if cand_norm == esp_norm:
+            return True
+        if aceitar_uf and not re.search(r"(?:/|\s-\s)[a-z]{2}$", esp_norm):
+            sem_uf = re.sub(r"\s*(?:/|-)\s*[a-z]{2}$", "", cand_norm).strip()
+            if sem_uf == esp_norm:
+                return True
+        return False
+
+    def _valor_selecionado_igual(self, loc, texto, aceitar_uf=False):
         try:
             if loc.evaluate("e => e.tagName") == "SELECT":
                 atual = loc.evaluate("e => e.selectedIndex >= 0 && e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''")
-                if normalizar_texto(atual) == alvo:
+                if self._texto_compativel(atual, texto, aceitar_uf=aceitar_uf):
                     return True
         except Exception:
             pass
@@ -234,29 +248,34 @@ class Nacional:
                 el = box.locator(sel)
                 if el.count() == 1:
                     bruto = (el.get_attribute("title") or el.inner_text() or "").lstrip("×x \t\r\n")
-                    if normalizar_texto(bruto) == alvo:
+                    if self._texto_compativel(bruto, texto, aceitar_uf=aceitar_uf):
                         return True
         except Exception:
             pass
         return False
 
-    def _esperar_opcao_texto(self, locator, texto, timeout_s=10.0):
-        alvo_norm = normalizar_texto(texto)
+    def _esperar_opcao_texto(self, locator, texto, timeout_s=10.0, aceitar_uf=False):
         fim = time.monotonic() + timeout_s
         while time.monotonic() < fim:
             self.check()
-            exata = locator.filter(has_text=rotulo(texto))
-            if exata.count() == 1:
-                return exata
+            if not aceitar_uf:
+                exata = locator.filter(has_text=rotulo(texto))
+                if exata.count() == 1:
+                    return exata
             try:
                 qtd = locator.count()
-                matches = []
+                exatas = []
+                flexiveis = []
                 for idx in range(qtd):
                     txt = locator.nth(idx).inner_text()
-                    if normalizar_texto(txt) == alvo_norm:
-                        matches.append(idx)
-                if len(matches) == 1:
-                    return locator.nth(matches[0])
+                    if self._texto_compativel(txt, texto, aceitar_uf=False):
+                        exatas.append(idx)
+                    elif aceitar_uf and self._texto_compativel(txt, texto, aceitar_uf=True):
+                        flexiveis.append(idx)
+                if len(exatas) == 1:
+                    return locator.nth(exatas[0])
+                if not exatas and len(flexiveis) == 1:
+                    return locator.nth(flexiveis[0])
             except Exception:
                 pass
             self.p.wait_for_timeout(200)
@@ -353,22 +372,51 @@ class Nacional:
     def escolher(self, label, texto, busca=None):
         loc = self.el(label)
         self.ultima_acao = f"{self.etapa} / seleção '{label}' -> '{texto}'"
-        if self._valor_selecionado_igual(loc, texto):
+        aceitar_uf = "munic" in normalizar_texto(label)
+        if self._valor_selecionado_igual(loc, texto, aceitar_uf=aceitar_uf):
             return
 
         tag = loc.evaluate("el => el.tagName")
-        if tag == "SELECT" and loc.is_visible():
+        eh_select2 = loc.evaluate(
+            "el => el.classList.contains('select2-hidden-accessible') || el.hasAttribute('data-select2-id')"
+        )
+        eh_chosen = loc.evaluate("el => el.classList.contains('form-chosen')")
+        box = loc.locator("..")
+        chosen = box.locator(".chosen-container:visible")
+        s2 = box.locator(".select2-selection:visible")
+        if not eh_select2 and not s2.count() and not chosen.count() and eh_chosen:
+            chosen = box.locator(".chosen-container")
+        if not eh_chosen and not chosen.count() and not s2.count() and eh_select2:
+            s2 = box.locator(".select2-selection")
+
+        # Nota: .select2-hidden-accessible tem 1x1 px (is_visible() == True no Playwright!),
+        # portanto só tratamos como <select> nativo se NÃO for Select2 nem Chosen.
+        if tag == "SELECT" and loc.is_visible() and not eh_select2 and not eh_chosen and not chosen.count() and not s2.count():
             opts = [x.strip() for x in loc.locator("option").all_text_contents()]
-            alvo_norm = normalizar_texto(texto)
-            correspondente = next((o for o in opts if normalizar_texto(o) == alvo_norm), None)
+            correspondente = next((o for o in opts if self._texto_compativel(o, texto, aceitar_uf=aceitar_uf)), None)
             if correspondente is None:
                 raise ValueError(f"Opção divergente em '{label}': esperado '{texto}'.")
             loc.select_option(label=correspondente)
         else:
-            box = loc.locator("..")
-            chosen = box.locator(".chosen-container:visible")
-            if not chosen.count():
-                chosen = loc.locator("../..").locator(".chosen-container:visible")
+            # Aguarda até 12s caso o campo dependa de AJAX da escolha anterior (ex.: Tributação após Município, NBS após Imunidade).
+            fim_hab = time.monotonic() + 12.0
+            while time.monotonic() < fim_hab:
+                self.check()
+                if self._valor_selecionado_igual(loc, texto, aceitar_uf=aceitar_uf):
+                    return
+                desab = loc.evaluate("el => Boolean(el.disabled || el.hasAttribute('readonly'))")
+                cls_desab = (
+                    (chosen.count() == 1 and chosen.evaluate("el => el.classList.contains('chosen-disabled')"))
+                    or (
+                        s2.count() == 1
+                        and s2.evaluate(
+                            "el => el.getAttribute('aria-disabled') === 'true' || Boolean(el.closest('.select2-container--disabled'))"
+                        )
+                    )
+                )
+                if not desab and not cls_desab:
+                    break
+                self.p.wait_for_timeout(200)
 
             termos = self._termos_busca(texto, busca)
 
@@ -384,23 +432,17 @@ class Nacional:
                         self.log(f"Pesquisando '{termo}' em {label}…")
                         self._digitar_busca_interativa(search, termo, limpar=(idx > 0))
                         self._aguardar_fim_carregamento_opcoes(chosen, timeout_s=12.0)
-                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=6.0)
+                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=6.0, aceitar_uf=aceitar_uf)
                         if escolha is not None:
                             break
                 else:
-                    escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
+                    escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0, aceitar_uf=aceitar_uf)
                 if escolha is None:
                     raise ValueError(f"Não encontrei a opção '{texto}' no campo '{label}'.")
                 self._clicar_opcao_dropdown(escolha)
             else:
-                # Select2 (campos com busca AJAX).
-                if loc.is_visible():
-                    widget = loc
-                else:
-                    s2 = box.locator(".select2-selection:visible")
-                    if not s2.count():
-                        s2 = loc.locator("../..").locator(".select2-selection:visible")
-                    widget = unico(s2, label)
+                # Select2 (campos com busca AJAX como Município e Código de Tributação Nacional).
+                widget = unico(s2, label) if s2.count() else (loc if loc.is_visible() else unico(s2, label))
                 widget.click()
                 self.p.wait_for_timeout(260)
                 drop = self.p.locator(".select2-dropdown:visible")
@@ -412,29 +454,32 @@ class Nacional:
                         self.log(f"Pesquisando '{termo}' em {label}…")
                         self._digitar_busca_interativa(search, termo, limpar=(idx > 0))
                         self._aguardar_fim_carregamento_opcoes(drop if drop.count() == 1 else self.p, timeout_s=12.0)
-                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=6.0)
+                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=6.0, aceitar_uf=aceitar_uf)
                         if escolha is not None:
                             break
                 elif termos and tag == "INPUT" and loc.is_visible():
-                    # Fallback para inputs <input type="text"> com autocomplete/typeahead nativo.
                     opcoes_auto = self.p.locator(".ui-autocomplete li:visible, .tt-suggestion:visible, ul.typeahead li:visible")
                     for idx, termo in enumerate(termos):
                         self.log(f"Pesquisando '{termo}' em {label}…")
                         self._digitar_busca_interativa(loc, termo, limpar=(idx > 0))
                         self._aguardar_fim_carregamento_opcoes(self.p, timeout_s=10.0)
-                        escolha = self._esperar_opcao_texto(opcoes_auto, texto, timeout_s=6.0)
+                        escolha = self._esperar_opcao_texto(opcoes_auto, texto, timeout_s=6.0, aceitar_uf=aceitar_uf)
                         if escolha is not None:
                             break
                 else:
-                    escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
+                    escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0, aceitar_uf=aceitar_uf)
                 if escolha is None:
                     raise ValueError(f"Não encontrei a opção '{texto}' na pesquisa de '{label}'.")
                 self._clicar_opcao_dropdown(escolha)
 
         self.aguardar_portal()
-        if not self._valor_selecionado_igual(loc, texto):
-            if tag == "SELECT":
+        if not self._valor_selecionado_igual(loc, texto, aceitar_uf=aceitar_uf):
+            if tag == "SELECT" and not aceitar_uf:
                 expect(loc.locator("option:checked")).to_have_text(rotulo(texto), timeout=10_000)
+            elif tag == "SELECT":
+                atual = loc.evaluate("e => e.selectedIndex >= 0 && e.options[e.selectedIndex] ? e.options[e.selectedIndex].text : ''")
+                if not self._texto_compativel(atual, texto, aceitar_uf=True):
+                    raise ValueError(f"Opção selecionada em '{label}' ('{atual}') diverge de '{texto}'.")
 
     def botao(self, texto):
         self.guarda()
@@ -597,7 +642,9 @@ class Nacional:
         )
         self.aguardar_portal()
         self.escolher("Item da NBS correspondente ao serviço/fornecimento prestado", self.perfil["nbs"], self.perfil["nbs"].split(" ")[0])
-        self.el("Descrição do Serviço/Fornecimento").fill(n.descricao)
+        desc_el = self.el("Descrição do Serviço/Fornecimento")
+        expect(desc_el).to_be_editable(timeout=12_000)
+        desc_el.fill(n.descricao)
         self.aplicar_extras("Servico")
         self.botao("Avançar").click()
 
@@ -631,7 +678,7 @@ class Nacional:
 
     def revisar(self, n):
         # Confere os pares rótulo/valor da PRÉVIA, não apenas se o valor ocorre na página.
-        def par(scope, label, valor):
+        def par(scope, label, valor, aceitar_uf=False):
             self.ultima_acao = f"Prévia / conferência de '{label}'"
             vis_loc = scope.get_by_text(rotulo(label)).filter(visible=True)
             loc = unico(vis_loc if vis_loc.count() else scope.get_by_text(rotulo(label)), label)
@@ -643,12 +690,11 @@ class Nacional:
                 if parent.evaluate("e => ['BODY','HTML','FORM','MAIN'].includes(e.tagName)"):
                     break
                 content_norm = normalizar_texto(parent.inner_text())
-                esperado = f"{lab_norm} {val_norm}"
-                # Aceita dois-pontos/interrogação entre rótulo e valor (ex.: "CPF: 123..." ou "Retenção?: Não").
-                limpo = re.sub(r"[:*?]+", " ", content_norm)
-                limpo = " ".join(limpo.split())
-                if limpo == esperado:
-                    return
+                limpo = " ".join(re.sub(r"[:*?]+", " ", content_norm).split())
+                if limpo.startswith(lab_norm + " "):
+                    resto = limpo[len(lab_norm):].strip()
+                    if self._texto_compativel(resto, val_norm, aceitar_uf=aceitar_uf):
+                        return
             raise ValueError(f"Prévia divergente no campo '{label}' (esperado: '{valor}').")
 
         toma = self.grupo("Tomador/Adquirente do Serviço", "Nome/Razão Social")
@@ -660,7 +706,7 @@ class Nacional:
             mask = f"{n.doc[:2]}.{n.doc[2:5]}.{n.doc[5:8]}/{n.doc[8:12]}-{n.doc[12:]}"
             par(toma, "CNPJ", mask)
         par(self.p, "Descrição do Serviço/Fornecimento", n.descricao)
-        par(self.p, "Local de Fornecimento/Prestação do Serviço", self.perfil["municipio"])
+        par(self.p, "Local de Fornecimento/Prestação do Serviço", self.perfil["municipio"], aceitar_uf=True)
         par(self.p, "Item da NBS correspondente ao serviço/fornecimento prestado", self.perfil["nbs"])
         par(self.p, "Tributação do ISSQN sobre o serviço prestado", self.perfil.get("tributacao_issqn_previa", "Operação Tributável"))
         par(self.p, "Regime Especial de Tributação", self.perfil.get("regime_especial_previa", "Nenhum"))

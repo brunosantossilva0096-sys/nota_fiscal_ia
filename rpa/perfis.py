@@ -63,7 +63,7 @@ ACOES_EXTRAS = ("fill", "select", "radio", "check")
 DEFAULTS_PERFIL = {
     "emitente_cnpj": CNPJ_PADRAO,
     "preencher_ibs_cbs": "Não",
-    "municipio": "Paço do Lumiar/MA",
+    "municipio": "Paço do Lumiar",
     "regime": OPCOES_REGIME[0],
     "tributacao": "04.02.05 - Ultra-sonografia, ressonância magnética, radiologia, tomografia e congêneres.",
     "imunidade_issqn": "Não",
