@@ -519,6 +519,72 @@ class NovosRecursosTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_busca_interativa_pausada_com_debounce_e_acento(self):
+        """Garante digitação pausada ('Paço'), evento keyup em acentos, espera de 'Buscando...' e hover antes do clique."""
+        perfil = normalizar_perfil(json.loads((BASE / "perfil_nacional.json").read_text("utf-8")))
+        pagina_servico = """
+        <div class='form-group'>
+          <label>Município*</label>
+          <select id='Mun' class='form-control form-chosen' style='display:none'><option></option></select>
+          <div class='chosen-container'>
+            <a class='chosen-single' onclick="document.getElementById('drop').style.display='block'"><span>Selecione...</span></a>
+            <div id='drop' class='chosen-drop' style='display:none'>
+              <div class='chosen-search'><input id='q' type='text'></div>
+              <ul id='res' class='chosen-results'><li class='no-results'>Digite pelo menos 3 caracteres</li></ul>
+            </div>
+          </div>
+        </div>
+        <script>
+          let lastTs = 0, burst = false, timer = null, hovered = false;
+          const q = document.getElementById('q');
+          const res = document.getElementById('res');
+          q.addEventListener('keyup', (e) => {
+            const now = performance.now();
+            if (lastTs && (now - lastTs) < 80) burst = true;
+            lastTs = now;
+            window.ultimoTermo = q.value;
+            if (timer) clearTimeout(timer);
+            if (q.value.length >= 3 && !burst) {
+              res.innerHTML = "<li class='searching'>Buscando...</li>";
+              timer = setTimeout(() => {
+                if (q.value.toLowerCase() === 'paço') {
+                  res.innerHTML = "<li id='opt1' class='active-result'><em>Paço</em> do Lumiar/MA</li>";
+                  const li = document.getElementById('opt1');
+                  li.addEventListener('mouseover', () => { hovered = true; });
+                  li.addEventListener('click', () => {
+                    if (!hovered) return;
+                    const s = document.getElementById('Mun');
+                    s.innerHTML = "<option selected>Paço do Lumiar/MA</option>";
+                    document.querySelector('.chosen-single span').textContent = 'Paço do Lumiar/MA';
+                    document.getElementById('drop').style.display = 'none';
+                  });
+                } else {
+                  res.innerHTML = "<li class='no-results'>Sem resultados</li>";
+                }
+              }, 350);
+            }
+          });
+        </script>
+        """
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.route(
+                    "**/*",
+                    lambda req: req.fulfill(body=pagina_servico, content_type="text/html; charset=utf-8")
+                    if req.request.url.endswith("/Servico")
+                    else req.abort(),
+                )
+                page.goto("https://www.nfse.gov.br/EmissorNacional/DPS/Servico")
+                adapter = Nacional(page, lambda _m: None, perfil)
+                adapter.tela("Servico")
+                adapter.escolher("Município", perfil["municipio"], perfil["municipio"].split("/")[0])
+                self.assertEqual(page.evaluate("window.ultimoTermo"), "Paço")
+                self.assertEqual(page.locator(".chosen-single span").inner_text(), "Paço do Lumiar/MA")
+            finally:
+                browser.close()
+
 
 if __name__ == "__main__":
     unittest.main()

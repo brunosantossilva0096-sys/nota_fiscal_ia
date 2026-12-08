@@ -232,8 +232,10 @@ class Nacional:
             box = loc.locator("..")
             for sel in (".chosen-single span", ".chosen-single", ".select2-selection__rendered"):
                 el = box.locator(sel)
-                if el.count() == 1 and normalizar_texto(el.inner_text()) == alvo:
-                    return True
+                if el.count() == 1:
+                    bruto = (el.get_attribute("title") or el.inner_text() or "").lstrip("×x \t\r\n")
+                    if normalizar_texto(bruto) == alvo:
+                        return True
         except Exception:
             pass
         return False
@@ -260,6 +262,94 @@ class Nacional:
             self.p.wait_for_timeout(200)
         return None
 
+    def _termos_busca(self, texto, busca):
+        if not busca:
+            return []
+        candidatos = []
+        limpo = " ".join(str(busca).split())
+        palavras = limpo.split()
+        if len(palavras) > 1 and not limpo[0].isdigit():
+            # Em caixas interativas de município/nomes, digitar o prefixo curto (ex.: "Paço" ou "São Luís")
+            # evita atropelar o autocomplete AJAX com a frase inteira.
+            curto = palavras[0] if len(palavras[0]) >= 4 else " ".join(palavras[:2])
+            candidatos.append(curto)
+        candidatos.append(limpo)
+
+        if " - " in texto:
+            codigo, desc = texto.split(" - ", 1)
+            cod_orig = codigo.strip()
+            if len(cod_orig) >= 3:
+                candidatos.append(cod_orig)
+            ignorar = {"de", "da", "do", "das", "dos", "por", "para", "com", "sem", "em", "serviços", "servicos"}
+            palavras_desc = [p.strip(",.;:()") for p in desc.split()]
+            relevante = next((p for p in palavras_desc if len(p) >= 4 and p.casefold() not in ignorar), "")
+            if relevante:
+                candidatos.append(relevante[:18])
+            elif len(desc.strip()) >= 3:
+                candidatos.append(desc.strip()[:18])
+
+        sem_acento = "".join(
+            c for c in unicodedata.normalize("NFKD", candidatos[0]) if not unicodedata.combining(c)
+        )
+        if len(sem_acento) >= 3:
+            candidatos.append(sem_acento)
+
+        unicos = []
+        vistos = set()
+        for t in candidatos:
+            t_norm = t.strip()
+            if len(t_norm) >= 3 and t_norm.casefold() not in vistos:
+                vistos.add(t_norm.casefold())
+                unicos.append(t_norm)
+        return unicos or [limpo]
+
+    def _digitar_busca_interativa(self, search, termo, limpar=False):
+        delay_ms = max(80, int(self.perfil.get("atraso_digitacao_ms", 180)))
+        search.click()
+        self.p.wait_for_timeout(140)
+        if limpar:
+            search.press("Control+A")
+            self.p.wait_for_timeout(60)
+            search.press("Backspace")
+            self.p.wait_for_timeout(260)
+
+        for ch in termo:
+            self.check()
+            search.press_sequentially(ch, delay=45)
+            if ord(ch) > 127:
+                # Chromium emite 'input' mas omite 'keyup' para caracteres acentuados (ex.: 'ç', 'ã', 'ó');
+                # plugins ajax-chosen escutam 'keyup' para iniciar a busca.
+                try:
+                    search.evaluate(
+                        "(el, keyChar) => el.dispatchEvent(new KeyboardEvent('keyup', {bubbles: true, key: keyChar}))",
+                        ch,
+                    )
+                except Exception:
+                    pass
+            self.p.wait_for_timeout(delay_ms)
+
+        # Aguarda a janela de debounce (300-500 ms) do autocomplete iniciar a requisição AJAX.
+        self.p.wait_for_timeout(650)
+
+    def _aguardar_fim_carregamento_opcoes(self, escopo, timeout_s=12.0):
+        fim = time.monotonic() + timeout_s
+        while time.monotonic() < fim:
+            self.check()
+            buscando = escopo.locator(".loading-results:visible, .searching:visible")
+            txt_buscando = escopo.get_by_text(re.compile(r"Buscando|Carregando|Aguarde", re.I)).filter(visible=True)
+            if not buscando.count() and not txt_buscando.count():
+                return
+            self.p.wait_for_timeout(200)
+
+    def _clicar_opcao_dropdown(self, escolha):
+        try:
+            escolha.scroll_into_view_if_needed(timeout=3000)
+        except Exception:
+            pass
+        escolha.hover()
+        self.p.wait_for_timeout(120)
+        escolha.click()
+
     def escolher(self, label, texto, busca=None):
         loc = self.el(label)
         self.ultima_acao = f"{self.etapa} / seleção '{label}' -> '{texto}'"
@@ -280,20 +370,30 @@ class Nacional:
             if not chosen.count():
                 chosen = loc.locator("../..").locator(".chosen-container:visible")
 
+            termos = self._termos_busca(texto, busca)
+
             if chosen.count() == 1:
-                # jQuery Chosen (.form-chosen) usado nas telas do Emissor Nacional.
+                # jQuery Chosen (.form-chosen / ajax-chosen) usado nas telas do Emissor Nacional.
                 chosen.locator("a.chosen-single, ul.chosen-choices").first.click()
+                self.p.wait_for_timeout(260)
                 search = chosen.locator(".chosen-drop input[type=text]:visible")
-                if busca and search.count() == 1 and search.is_editable():
-                    search.fill("")
-                    search.press_sequentially(busca, delay=30)
                 resultados = chosen.locator("ul.chosen-results li.active-result:visible")
-                escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
+                escolha = None
+                if termos and search.count() == 1 and search.is_editable():
+                    for idx, termo in enumerate(termos):
+                        self.log(f"Pesquisando '{termo}' em {label}…")
+                        self._digitar_busca_interativa(search, termo, limpar=(idx > 0))
+                        self._aguardar_fim_carregamento_opcoes(chosen, timeout_s=12.0)
+                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=6.0)
+                        if escolha is not None:
+                            break
+                else:
+                    escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
                 if escolha is None:
                     raise ValueError(f"Não encontrei a opção '{texto}' no campo '{label}'.")
-                escolha.click()
+                self._clicar_opcao_dropdown(escolha)
             else:
-                # Select2 (usado nos campos com busca AJAX na etapa Serviço).
+                # Select2 (campos com busca AJAX).
                 if loc.is_visible():
                     widget = loc
                 else:
@@ -302,23 +402,36 @@ class Nacional:
                         s2 = loc.locator("../..").locator(".select2-selection:visible")
                     widget = unico(s2, label)
                 widget.click()
+                self.p.wait_for_timeout(260)
+                drop = self.p.locator(".select2-dropdown:visible")
                 search = self.p.locator(".select2-container--open input.select2-search__field:visible")
-                if busca and search.count() == 1:
-                    search.fill("")
-                    search.press_sequentially(busca, delay=35)
                 resultados = self.p.locator(".select2-results__option:visible")
-                escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
-                if escolha is None and busca and " - " in texto and search.count() == 1:
-                    # Fallback de pesquisa pela descrição caso o portal não encontre só pelo código.
-                    termo_alt = texto.split(" - ", 1)[1].strip()[:18]
-                    if termo_alt and termo_alt.lower() != busca.lower():
-                        search.fill("")
-                        search.press_sequentially(termo_alt, delay=35)
-                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=8.0)
+                escolha = None
+                if termos and search.count() == 1:
+                    for idx, termo in enumerate(termos):
+                        self.log(f"Pesquisando '{termo}' em {label}…")
+                        self._digitar_busca_interativa(search, termo, limpar=(idx > 0))
+                        self._aguardar_fim_carregamento_opcoes(drop if drop.count() == 1 else self.p, timeout_s=12.0)
+                        escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=6.0)
+                        if escolha is not None:
+                            break
+                elif termos and tag == "INPUT" and loc.is_visible():
+                    # Fallback para inputs <input type="text"> com autocomplete/typeahead nativo.
+                    opcoes_auto = self.p.locator(".ui-autocomplete li:visible, .tt-suggestion:visible, ul.typeahead li:visible")
+                    for idx, termo in enumerate(termos):
+                        self.log(f"Pesquisando '{termo}' em {label}…")
+                        self._digitar_busca_interativa(loc, termo, limpar=(idx > 0))
+                        self._aguardar_fim_carregamento_opcoes(self.p, timeout_s=10.0)
+                        escolha = self._esperar_opcao_texto(opcoes_auto, texto, timeout_s=6.0)
+                        if escolha is not None:
+                            break
+                else:
+                    escolha = self._esperar_opcao_texto(resultados, texto, timeout_s=10.0)
                 if escolha is None:
                     raise ValueError(f"Não encontrei a opção '{texto}' na pesquisa de '{label}'.")
-                escolha.click()
+                self._clicar_opcao_dropdown(escolha)
 
+        self.aguardar_portal()
         if not self._valor_selecionado_igual(loc, texto):
             if tag == "SELECT":
                 expect(loc.locator("option:checked")).to_have_text(rotulo(texto), timeout=10_000)
