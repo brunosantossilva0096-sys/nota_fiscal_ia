@@ -91,7 +91,7 @@ class Nacional:
         modais = self.p.locator("[role=alertdialog]:visible, .modal.show:visible, .modal.in:visible")
         if modais.count():
             try:
-                texto = " ".join(modais.first.inner_text().split())[:180]
+                texto = " ".join(modais.first.inner_text().split())[:400]
             except Exception:
                 texto = ""
             extra = f": {texto}" if texto else "."
@@ -398,12 +398,18 @@ class Nacional:
                 raise ValueError(f"Opção divergente em '{label}': esperado '{texto}'.")
             loc.select_option(label=correspondente)
         else:
-            # Aguarda até 12s caso o campo dependa de AJAX da escolha anterior (ex.: Tributação após Município, NBS após Imunidade).
+            # Aguarda até 12s o widget aparecer/habilitar caso dependa de AJAX da etapa anterior
+            # (ex.: Regime após Data de Competência, Tributação após Município, NBS após Imunidade).
             fim_hab = time.monotonic() + 12.0
             while time.monotonic() < fim_hab:
                 self.check()
                 if self._valor_selecionado_igual(loc, texto, aceitar_uf=aceitar_uf):
                     return
+                if not chosen.count():
+                    chosen = box.locator(".chosen-container:visible")
+                if not s2.count():
+                    s2 = box.locator(".select2-selection:visible")
+                widget_visivel = chosen.count() == 1 or s2.count() == 1 or (tag == "INPUT" and loc.is_visible())
                 desab = loc.evaluate("el => Boolean(el.disabled || el.hasAttribute('readonly'))")
                 cls_desab = (
                     (chosen.count() == 1 and chosen.evaluate("el => el.classList.contains('chosen-disabled')"))
@@ -414,7 +420,7 @@ class Nacional:
                         )
                     )
                 )
-                if not desab and not cls_desab:
+                if widget_visivel and not desab and not cls_desab:
                     break
                 self.p.wait_for_timeout(200)
 

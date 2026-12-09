@@ -606,7 +606,16 @@ class AssistenteApp:
         self.txt_aprendizado.pack(fill="both", expand=True)
 
     # ---- Helpers de UI ----
+    def _gravar_log_arquivo(self, texto: str) -> None:
+        try:
+            log_file = self.gerenciador.estado_dir / "execucao.log"
+            with open(log_file, "a", encoding="utf-8") as stream:
+                stream.write(datetime.now().strftime("%Y-%m-%d %H:%M:%S  ") + texto + "\n")
+        except Exception:
+            pass
+
     def _log(self, msg: str) -> None:
+        self._gravar_log_arquivo(msg)
         self.console.configure(state="normal")
         self.console.insert("end", datetime.now().strftime("%H:%M:%S  ") + msg + "\n")
         self.console.see("end")
@@ -871,6 +880,9 @@ class AssistenteApp:
                     )
                     self.events.put(("fim", "Lote concluído."))
             except Exception as exc:
+                import traceback
+
+                self._gravar_log_arquivo("ERRO: " + repr(exc) + "\n" + traceback.format_exc())
                 detail = str(exc) if isinstance(exc, (ValueError, PermissionError)) else (
                     f"{type(exc).__name__}: verifique a última tela aberta, acesso aos arquivos e sessão do navegador."
                 )
